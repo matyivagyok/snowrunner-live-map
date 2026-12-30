@@ -91,9 +91,9 @@ static class FakeGame
 
     static IntPtr carClass = (IntPtr)0x10000001000;
 
-    static void Driver(string name, string type, string guid, bool host)
+    static IntPtr Driver(string name, string type, string guid, bool host)
     {
-        Obj(IntPtr.Zero, Str(name), Str("level_us_01_02"), Int(1), IntPtr.Zero, Int(24), Str(type), Str("hash:123"), Str(""), Bool(host), Bool(true), Str(guid), Str(""));
+        return Obj(IntPtr.Zero, Str(name), Str("level_us_01_02"), Int(1), IntPtr.Zero, Int(24), Str(type), Str("hash:123"), Str(""), Bool(host), Bool(true), Str(guid), Str(""));
     }
 
     // A point of the route on the game's map; one unit is 150 m.
@@ -141,7 +141,7 @@ static class FakeGame
         // not objectives: must be ignored
         Text("XUS_02_04_LOGS_01_OBJ"); Text("US_02_04_MAIN_ZONE"); Text("WATCHPOINT_NOT_A_TOWER");
         Console.WriteLine(finished.ToInt64().ToString("X")); Console.Out.Flush();
-        IntPtr liveCargo = IntPtr.Zero, moving = IntPtr.Zero, route = IntPtr.Zero;
+        IntPtr liveCargo = IntPtr.Zero, moving = IntPtr.Zero, route = IntPtr.Zero, anna = IntPtr.Zero;
         string line; int tick = 0;
         while ((line = Console.ReadLine()) != null)
         {
@@ -172,6 +172,7 @@ static class FakeGame
                 Marshal.WriteInt32(p, 0x10, 5); Marshal.WriteIntPtr(p, 0x18, buckets);
                 Marshal.WriteInt32(p, 0x20, 17); Marshal.WriteInt32(p, 0x24, 17); Marshal.WriteInt32(p, 0x28, 16);
             }
+            if (line == "leave") Marshal.WriteInt64((IntPtr)(anna.ToInt64() & 0xFFFFFFFFFFFF), 0x30, 0);       // into the garage: the entry goes
             if (line == "clear") Marshal.WriteInt64((IntPtr)(route.ToInt64() & 0xFFFFFFFFFFFF), 0x48, 0);      // the route is removed
             if (line == "drive" || line == "garage")
             {
@@ -188,7 +189,7 @@ static class FakeGame
                 moving = Car("test_scout", "{00000000-0000-0000-0000-000000000001}", 100, 200);
                 Car("test_scout", "{00000000-0000-0000-0000-000000000002}", 100, 300);
                 Car("test_truck", "{00000000-0000-0000-0000-000000000003}", 130, 200);
-                Driver("Anna", "test_scout", "{00000000-0000-0000-0000-000000000001}", false);
+                anna = Driver("Anna", "test_scout", "{00000000-0000-0000-0000-000000000001}", false);
                 Driver("Bela", "test_truck", "{00000000-0000-0000-0000-000000000003}", true);
                 route = List(Point(0, 0, true), Point(2, -1, true), Point(2.5f, 1, false));
                 Table(0, "level_us_01_01", List(), "level_us_01_02", route);

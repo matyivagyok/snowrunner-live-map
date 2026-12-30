@@ -2,6 +2,12 @@
 
 Versions follow [semantic versioning](https://semver.org): fixes raise the last number, new features the middle one.
 
+## 1.0.1 - 2026-12-30
+
+- You no longer vanish from the map in the garage: the page says so and shows you at the garage
+- Your partner is no longer taken for you while you are in the garage
+- `--name` for players whose name in the game is not the one Steam used last
+
 ## 1.0.0 - 2026-12-30
 
 First public version.

@@ -16,6 +16,7 @@
 //   --saves <dir>  compare with the saves in that folder    --data <dir>  where snapshots and
 //                               the name cache go (default: next to Probe.exe)
 //   Watchtowers are followed too; "tower" as the task name judges all of them.
+//   --name <name>  your name in the game, if it is not the one Steam used last
 //   options: --pid N   --threads N   --task "name or ID" (diff: judge that objective)
 using System;
 using System.Collections.Generic;
@@ -34,7 +35,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(About.Version)]
 
 // The only place where the version is written. Raise it together with CHANGELOG.md.
-static class About { public const string Version = "1.0.0"; }
+static class About { public const string Version = "1.0.1"; }
 
 static class Native
 {
@@ -1131,6 +1132,7 @@ static class Program
             else if (argv[i] == "--task" && i + 1 < argv.Length) task = argv[++i];
             else if (argv[i] == "--saves" && i + 1 < argv.Length) savesDir = argv[++i];
             else if (argv[i] == "--no-open") open = false;
+            else if (argv[i] == "--name" && i + 1 < argv.Length) Tracker.NameGiven = argv[++i];
             else if (argv[i] == "--data" && i + 1 < argv.Length) dataDir = argv[++i];
             else args.Add(argv[i]);
         }

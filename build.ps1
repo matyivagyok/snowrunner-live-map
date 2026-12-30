@@ -147,13 +147,15 @@ try {
     $live = $m[4].result.content[0].text -replace "`r", ''; $list = $m[5].result.content[0].text -replace "`r", ''
     $w1 = (& $out where --pid $p.Id --data $dir) -join "`n"; Send-Line 'drive'; $w2 = (& $out follow 1 --pid $p.Id --data $dir) -join "`n"
     # The map server, asked the way the page does
-    $web = Start-Process $out "map 8799 --no-open --pid $($p.Id) --data `"$dir`" --saves `"$dir\saves`"" -PassThru -WindowStyle Hidden
+    $web = Start-Process $out "map 8799 --no-open --name Anna --pid $($p.Id) --data `"$dir`" --saves `"$dir\saves`"" -PassThru -WindowStyle Hidden
     try {
         $u = 'http://localhost:8799'; $wc = New-Object Net.WebClient; $wc.Encoding = [Text.Encoding]::UTF8
         for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 250; try { $lv = $wc.DownloadString("$u/api/live") | ConvertFrom-Json; $pg = $wc.DownloadString("$u/api/progress?level=level_us_01_02") | ConvertFrom-Json; if ($lv.players.Count -eq 2 -and $pg.tasks) { break } } catch { } }
         for ($i = 0; $i -lt 20 -and $wc.DownloadString("$u/api/ways") -notmatch 'Anna'; $i++) { Start-Sleep -Milliseconds 200 }
         Send-Line 'garage'; Send-Line 'clear'; Start-Sleep -Milliseconds 2500
         $ways = $wc.DownloadString("$u/api/ways"); $lv2 = $wc.DownloadString("$u/api/live") | ConvertFrom-Json
+        Send-Line 'leave'
+        for ($i = 0; $i -lt 50; $i++) { Start-Sleep -Milliseconds 300; $lv3 = $wc.DownloadString("$u/api/live") | ConvertFrom-Json; if ($lv3.players | Where-Object garage) { break } }
         $mp = $wc.DownloadString("$u/api/map?level=level_us_01_02") | ConvertFrom-Json
         $page = $wc.DownloadString("$u/")
         Add-Type -AssemblyName System.Drawing
@@ -214,6 +216,7 @@ try {
         'map: planned route in metres'     = ($lv.routes.level_us_01_02 | ForEach-Object { $_ -join ',' }) -join ' ' -eq '300,-150 375,150'
         'map: removed route disappears'    = $lv2.players.Count -eq 2 -and -not $lv2.routes.level_us_01_02
         'map: way is kept after a jump'    = $ways -match '\[\[100(\.0)?,250(\.0)?\],null,\[900(\.0)?,250(\.0)?\]\]'
+        'map: player in the garage'        = $lv.players.Count -eq 2 -and ($lv.players | Where-Object me).name -eq 'Anna' -and (($lv3.players | Where-Object garage | ForEach-Object { "$($_.name) $($_.me) $($_.level)" }) -join ',') -eq 'Anna True level_us_01_02' -and -not ($lv3.players | Where-Object name -eq 'Bela').me
         'map: places from the level file'  = $mp.name -eq 'Smithville Dam' -and $mp.places.Count -eq 2 -and $mp.places[0].x -eq 150.5 -and $mp.places[0].name -eq 'Drilling Site'
         'map: upgrade, its truck and owner' = $mp.places[1].upgrades[0].title -eq 'Raised' -and $mp.places[1].upgrades[0].trucks[0].type -eq 'test_scout' -and ($pg.owned -join ',') -eq 'test_scout'
         'map: task points at its place'    = ($mp.tasks | Where-Object id -eq 'US_01_02_FOOD_TSK').zones -contains 'US_01_02_DRILLING'

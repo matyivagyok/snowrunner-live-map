@@ -177,7 +177,8 @@ async function get(url) { const r = await fetch(url); if (!r.ok) throw new Error
 /* ---- where things are ---- */
 const size = () => ({ w: $('map').clientWidth, h: $('map').clientHeight });
 const toScreen = (x, z) => { const { w, h } = size(); return [w / 2 + (x - view.x) * view.s, h / 2 - (z - view.z) * view.s]; };
-const me = () => live && (live.players.find(p => p.me && p.x != null) || live.players.find(p => p.x != null));
+const mine = () => live && live.players.find(p => p.me) || null;
+const me = () => { const p = mine(); return p ? (p.x != null ? p : null) : live && live.players.find(q => q.x != null) || null; };
 const m0 = () => { const m = me(); return m && m.level === level; };
 const origin = () => { const m = me(); return m && m.level === level ? m : null; };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -308,7 +309,7 @@ function tip(m) {
 }
 const route = () => live && live.routes && live.routes[level] || [];
 function routeText() {
-  const m = me(), n = route().length, r = m && m.me && m.level === level ? [[m.x, m.z], ...route()] : route(); let d = 0;
+  const m = me(), n = route().length, r = m && m.me && !m.garage && m.level === level ? [[m.x, m.z], ...route()] : route(); let d = 0;
   for (let i = 1; i < r.length; i++) d += Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]);
   return n ? `útvonal: ${n} pont${d ? ', ' + metres(d) : ''}` : '';
 }
@@ -316,10 +317,10 @@ function drawPeople() {
   const m = me(), list = live ? [...live.players].sort((a, b) => b.me - a.me) : [];
   $('people').hidden = !list.length;
   $('people').replaceChildren(...list.map(p => {
-    const s = shown.get(p.name), right = p === m ? (s && s.speed > 1 ? Math.round(s.speed) + ' km/h' : 'áll')
+    const s = shown.get(p.name), right = p.garage ? 'garázsban' : p === m ? (s && s.speed > 1 ? Math.round(s.speed) + ' km/h' : 'áll')
       : m && p.x != null && p.level === m.level ? metres(distance(m, p)) : '';
     const b = el('button', { className: 'who', type: 'button' }, el('i'), el('strong', { textContent: p.name + (p.me ? ' (te)' : '') }), el('span', { textContent: right }),
-      el('small', { textContent: [p.vehicle, p.map, p === m ? routeText() : '', p.x == null ? 'helye nem látszik' : p !== m && m && p.level === m.level ? wind(m, p) : ''].filter(Boolean).join(' · ') }));
+      el('small', { textContent: [p.vehicle, p.map, p.me ? routeText() : '', p.x == null && !p.garage ? 'helye nem látszik' : p !== m && m && p.level === m.level ? wind(m, p) : ''].filter(Boolean).join(' · ') }));
     b.style.setProperty('--c', p.me ? 'var(--me)' : 'var(--mate)');
     b.disabled = p.x == null;
     b.onclick = () => { if (p.level !== level) { picked = null; setLevel(p.level); } setFollow(p === m); view.x = p.x; view.z = p.z; if (view.s < 1) view.s = 1.2; place(); };
@@ -440,7 +441,7 @@ function drawTrail() {
 function drawRoute(g) {
   const r = route().map(a => toScreen(a[0], a[1]));
   if (!r.length) return;
-  const m = me(), s = m && m.me && m.level === level && shown.get(m.name);
+  const m = me(), s = m && m.me && !m.garage && m.level === level && shown.get(m.name);
   g.beginPath(); if (s) g.moveTo(...toScreen(s.x, s.z)); for (const a of r) g.lineTo(...a);
   g.lineJoin = g.lineCap = 'round';
   g.lineWidth = 6; g.strokeStyle = 'rgb(20 24 27 / .8)'; g.stroke();
@@ -453,7 +454,7 @@ function drawRoute(g) {
 }
 function track(now) {
   for (const p of live.players) {
-    if (p.x == null) continue;
+    if (p.x == null || p.garage) continue;
     const key = p.name + '|' + p.level;
     let t = trails.get(key);
     if (!t) trails.set(key, t = { name: p.name, level: p.level, path: [], log: [] });
@@ -476,10 +477,16 @@ async function askWays() {
   try { for (const w of await get('/api/ways')) { const k = w.name + '|' + w.level, t = trails.get(k); trails.set(k, { name: w.name, level: w.level, path: w.path, log: t ? t.log : [] }); } } catch (e) { }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) askWays(); });
+// The game says nothing about a player in the garage; with one garage on the map the place is clear.
+function toGarage() {
+  const g = world ? world.places.filter(x => x.kind === 'garage') : [];
+  if (live && g.length === 1) for (const p of live.players) if (p.garage && p.level === level) { p.x = g[0].x; p.z = g[0].z; }
+}
 async function askLive() {
   try {
-    live = await get('/api/live' + (document.hidden ? '?away=1' : '')); failed = 0; track(performance.now());
-    const m = me();
+    live = await get('/api/live' + (document.hidden ? '?away=1' : '')); failed = 0;
+    toGarage(); track(performance.now());
+    const m = mine() || me();
     if (!picked && m && m.level !== level) setLevel(m.level);
     note(live.error);
     if (live.version !== (progress && progress.version)) askProgress();
@@ -508,7 +515,7 @@ async function setLevel(l) {
   let w;
   for (;;) { try { w = await get('/api/map?level=' + l); if (!w.waiting) break; } catch (e) { } if (level !== l) return; await new Promise(r => setTimeout(r, 700)); }
   if (level !== l) return;
-  world = w; document.title = w.name + ' – SnowRunner élő térkép';
+  world = w; toGarage(); document.title = w.name + ' – SnowRunner élő térkép';
   const pic = $('pic');
   pic.onload = () => { if (level === l) { pic.hidden = false; if (!origin()) { view.x = view.z = 0; view.s = Math.min(size().w, size().h) / (pic.naturalHeight / w.pixelsPerMetre); } place(); } };
   pic.onerror = () => { if (level === l) note('Ehhez a pályához nem találtam térképképet, de a helyszínek így is látszanak.'); };
@@ -537,9 +544,9 @@ function zoom(f, cx, cy) {
   if (cx == null || follow) { cx = w / 2; cy = h / 2; }
   view.x += (cx - w / 2) * (1 / view.s - 1 / s); view.z -= (cy - h / 2) * (1 / view.s - 1 / s); view.s = s; $('tip').hidden = true; place();
 }
-$('follow').onclick = () => { const m = me(); setFollow(!follow); if (follow && m && m.level !== level) { picked = null; setLevel(m.level); } };
+$('follow').onclick = () => { const m = mine() || me(); setFollow(!follow); if (follow && m && m.level !== level) { picked = null; setLevel(m.level); } };
 $('in').onclick = () => zoom(1.4); $('out').onclick = () => zoom(1 / 1.4);
-$('level').onchange = e => { const m = me(); picked = m && m.level === e.target.value ? null : e.target.value; setFollow(!picked); setLevel(e.target.value); };
+$('level').onchange = e => { const m = mine() || me(); picked = m && m.level === e.target.value ? null : e.target.value; setFollow(!picked); setLevel(e.target.value); };
 $('q').oninput = drawList;
 for (const [k, v] of Object.entries(KINDS)) {
   const b = el('button', { type: 'button' }, icon(k === 'service' ? 'garage' : k), v.name);

@@ -185,6 +185,9 @@ sealed class LiveFeed
     List<Vehicle> vehicles = new List<Vehicle>();
     List<Player> players = new List<Player>();
     Dictionary<string, float[][]> routes = new Dictionary<string, float[][]>();
+    // In the garage the game deletes the player's entry, so being there shows only by the name missing.
+    bool inGarage;
+    string myLevel;                                       // where the player on this PC was last seen
     LiveState progress;
     DateTime progressAt;
     string error = "Connecting to the game...";
@@ -262,7 +265,7 @@ sealed class LiveFeed
                 {
                     int before;
                     lock (gate) before = vehicles.Count;
-                    bool all = DateTime.UtcNow - full > TimeSpan.FromSeconds(looking ? 90 : 300);
+                    bool all = DateTime.UtcNow - full > TimeSpan.FromSeconds(!looking ? 300 : inGarage ? 15 : 90);          // coming back makes a new entry, anywhere
                     var v = new List<Vehicle>();
                     var p = new List<Player>();
                     var found = r.Search(all);
@@ -283,7 +286,12 @@ sealed class LiveFeed
                     lock (gate)
                     {
                         vehicles = v; players = p; routes = ways;
-                        error = v.Count == 0 ? "The game is running, but no map is loaded." : p.Count == 0 ? "No player entry found." : null;
+                        string name = Tracker.Me();
+                        var mine = p.FirstOrDefault(x => x.Name == name);
+                        if (v.Count == 0) { myLevel = null; inGarage = false; }
+                        else if (mine != null) { myLevel = mine.Level; inGarage = false; }
+                        else if (all) inGarage = !string.IsNullOrEmpty(name) && (myLevel != null || p.Count > 0);   // a quick search may just have missed it
+                        error = v.Count == 0 ? "The game is running, but no map is loaded." : p.Count == 0 && !inGarage ? "No player entry found." : null;
                     }
                     if (all || fresh || looking && DateTime.UtcNow - read > TimeSpan.FromSeconds(9))
                     {
@@ -325,12 +333,19 @@ sealed class LiveFeed
         lock (gate)
         {
             string me = Tracker.Me();
+            bool unknown = string.IsNullOrEmpty(me);
+            var list = players.Select(p => new Dictionary<string, object> {
+                    { "name", p.Name }, { "me", p.Name == me || unknown && players.Count == 1 }, { "garage", false }, { "host", p.Host }, { "level", p.Level }, { "map", data == null ? p.Level : data.Map(p.Level) },
+                    { "vehicle", data == null ? p.Type : data.Vehicle(p.Type) }, { "id", p.Guid },
+                    { "x", p.In == null ? (object)null : p.In.X }, { "z", p.In == null ? (object)null : p.In.Z }, { "y", p.In == null ? (object)null : p.In.Y } }).ToList();
+            if (inGarage)
+            {
+                string level = myLevel ?? players[0].Level;
+                list.Insert(0, new Dictionary<string, object> { { "name", me }, { "me", true }, { "garage", true }, { "level", level }, { "map", data == null ? level : data.Map(level) }, { "vehicle", "" }, { "x", null }, { "z", null } });
+            }
             return new Dictionary<string, object> {
                 { "error", error }, { "version", version }, { "routes", routes },
-                { "players", players.Select(p => new Dictionary<string, object> {
-                    { "name", p.Name }, { "me", p.Name == me || players.Count == 1 }, { "host", p.Host }, { "level", p.Level }, { "map", data == null ? p.Level : data.Map(p.Level) },
-                    { "vehicle", data == null ? p.Type : data.Vehicle(p.Type) }, { "id", p.Guid },
-                    { "x", p.In == null ? (object)null : p.In.X }, { "z", p.In == null ? (object)null : p.In.Z }, { "y", p.In == null ? (object)null : p.In.Y } }).ToArray() },
+                { "players", list.ToArray() },
                 { "vehicles", vehicles.Where(v => players.All(p => p.In == null || p.In.Guid != v.Guid)).Select(v => new Dictionary<string, object> {
                     { "id", v.Guid }, { "type", v.Type }, { "name", data == null ? v.Type : data.Vehicle(v.Type) }, { "x", v.X }, { "z", v.Z } }).ToArray() } };
         }
