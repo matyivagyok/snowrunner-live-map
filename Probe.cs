@@ -35,7 +35,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(About.Version)]
 
 // The only place where the version is written. Raise it together with CHANGELOG.md.
-static class About { public const string Version = "1.1.0"; }
+static class About { public const string Version = "1.2.0"; }
 
 static class Native
 {

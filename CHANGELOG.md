@@ -2,6 +2,10 @@
 
 Versions follow [semantic versioning](https://semver.org): fixes raise the last number, new features the middle one.
 
+## 1.2.0 - 2026-12-30
+
+- The way driven shows only its last 2 km and fades out; a button switches between that, all of it and nothing
+
 ## 1.1.0 - 2026-12-30
 
 - Works in single player too: there the game names neither the player nor the map, so the map is told by the ground under the vehicles

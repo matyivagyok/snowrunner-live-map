@@ -117,6 +117,7 @@ footer a { color: inherit; text-decoration: none; } footer a:hover { text-decora
     <button id="follow" aria-pressed="true">Követés</button>
     <div id="zoom"><button id="out" aria-label="Kicsinyítés">−</button><button id="in" aria-label="Nagyítás">+</button></div>
     <select id="level" aria-label="Pálya"></select>
+    <button id="waymode" title="Mennyi látsszon a megtett útból"></button>
   </div>
   <div id="note" role="status">Csatlakozás a játékhoz…</div>
   <div id="tip" hidden></div>
@@ -414,26 +415,43 @@ function frame(t) {
   if (follow && s && (Math.abs(view.x - s.x) + Math.abs(view.z - s.z) > .02)) { view.x = s.x; view.z = s.z; place(); }
   drawTrail();
 }
+// How much of the way taken is shown: the last 2 km, all of it, or nothing. The choice is remembered.
+const WAY = 2000, WAYS = { short: 'Megtett út: 2 km', all: 'Megtett út: teljes', off: 'Megtett út: ki' };
+let wayMode = 'short';
+try { if (WAYS[localStorage.way]) wayMode = localStorage.way; } catch (e) { }
+function drawWay(g, path, from, to, tail, color, alpha) {
+  g.beginPath();
+  let up = true, px = 0, py = 0;
+  for (let i = from; i <= to; i++) {
+    const a = path[i];
+    if (!a) { up = true; continue; }
+    const [x, y] = toScreen(a[0], a[1]);
+    if (up) g.moveTo(x, y); else if (i < to && Math.abs(x - px) + Math.abs(y - py) < 1.5) continue; else g.lineTo(x, y);
+    up = false; px = x; py = y;
+  }
+  if (tail) g.lineTo(...toScreen(tail[0], tail[1]));
+  g.globalAlpha = alpha; g.lineJoin = 'round'; g.lineCap = alpha < 1 ? 'butt' : 'round';
+  g.lineWidth = 5; g.strokeStyle = 'rgb(20 24 27 / .7)'; g.stroke();
+  g.lineWidth = 2.5; g.strokeStyle = color; g.stroke(); g.globalAlpha = 1;
+}
 function drawTrail() {
   const c = $('trail'), { w, h } = size(), r = devicePixelRatio || 1;
   if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); c.style.width = w + 'px'; c.style.height = h + 'px'; }
   const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
-  for (const t of trails.values()) {
+  if (wayMode !== 'off') for (const t of trails.values()) {
     if (t.level !== level) continue;
     const p = live && live.players.find(x => x.name === t.name), s = p && p.level === level && shown.get(t.name);
-    g.beginPath();
-    let up = true, px = 0, py = 0;
-    for (const a of t.path) {
-      if (!a) { up = true; continue; }
-      const [x, y] = toScreen(a[0], a[1]);
-      if (up) g.moveTo(x, y); else if (Math.abs(x - px) + Math.abs(y - py) < 1.5) continue; else g.lineTo(x, y);
-      up = false; px = x; py = y;
+    const color = p && p.me ? '#f2c230' : '#5cc3f2', all = t.path, e = all[all.length - 1], tail = s && e && Math.hypot(s.x - e[0], s.z - e[1]) < 80 ? [s.x, s.z] : null;
+    if (wayMode === 'all') { drawWay(g, all, 0, all.length - 1, tail, color, 1); continue; }
+    // The last 2 km in four pieces, each older one paler.
+    let to = all.length - 1, length = 0;
+    const cuts = [to];
+    for (let n = to; n > 0 && cuts.length < 5; n--) {
+      const a = all[n], b = all[n - 1];
+      if (a && b) length += Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (length >= cuts.length * WAY / 4 || n === 1) cuts.push(n - 1);
     }
-    const e = t.path[t.path.length - 1];
-    if (s && e && Math.hypot(s.x - e[0], s.z - e[1]) < 80) g.lineTo(...toScreen(s.x, s.z));
-    g.lineJoin = g.lineCap = 'round';
-    g.lineWidth = 5; g.strokeStyle = 'rgb(20 24 27 / .7)'; g.stroke();
-    g.lineWidth = 2.5; g.strokeStyle = p && p.me ? '#f2c230' : '#5cc3f2'; g.stroke();
+    for (let n = cuts.length - 1; n > 0; n--) drawWay(g, all, cuts[n], cuts[n - 1], n === 1 ? tail : null, color, [1, .75, .5, .25][n - 1] || .25);
   }
   drawRoute(g);
 }
@@ -545,6 +563,9 @@ function zoom(f, cx, cy) {
   view.x += (cx - w / 2) * (1 / view.s - 1 / s); view.z -= (cy - h / 2) * (1 / view.s - 1 / s); view.s = s; $('tip').hidden = true; place();
 }
 $('follow').onclick = () => { const m = mine() || me(); setFollow(!follow); if (follow && m && m.level !== level) { picked = null; setLevel(m.level); } };
+function showWay() { $('waymode').textContent = WAYS[wayMode]; }
+$('waymode').onclick = () => { const k = Object.keys(WAYS); wayMode = k[(k.indexOf(wayMode) + 1) % k.length]; try { localStorage.way = wayMode; } catch (e) { } showWay(); };
+showWay();
 $('in').onclick = () => zoom(1.4); $('out').onclick = () => zoom(1 / 1.4);
 $('level').onchange = e => { const m = mine() || me(); picked = m && m.level === e.target.value ? null : e.target.value; setFollow(!picked); setLevel(e.target.value); };
 $('q').oninput = drawList;
