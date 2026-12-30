@@ -2,6 +2,13 @@
 
 Versions follow [semantic versioning](https://semver.org): fixes raise the last number, new features the middle one.
 
+## 1.3.0 - 2026-12-30
+
+- English and Hungarian page, chosen by the browser's language, with a switch at the bottom
+- Each of up to four players has a colour of their own
+- Starting it while an older version is running says so instead of opening the old map
+- Copies of the game from other shops: saves are looked for in Documents, and the Steam name is not used
+
 ## 1.2.0 - 2026-12-30
 
 - The way driven shows only its last 2 km and fades out; a button switches between that, all of it and nothing

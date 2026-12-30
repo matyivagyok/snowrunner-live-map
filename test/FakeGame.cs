@@ -7,7 +7,7 @@ static class FakeGame
 {
     static IntPtr Text(string s)
     {
-        byte[] b = Encoding.ASCII.GetBytes(s + "\0");
+        byte[] b = Encoding.UTF8.GetBytes(s + "\0");
         IntPtr p = Marshal.AllocHGlobal(b.Length);
         Marshal.Copy(b, 0, p, b.Length);
         return p;
@@ -24,7 +24,7 @@ static class FakeGame
         {
             if (x is IntPtr) { Marshal.WriteIntPtr(at, o, (IntPtr)x); o += 8; }
             else if (x is int) { Marshal.WriteInt32(at, o, (int)x); o += 4; }
-            else { byte[] b = Encoding.ASCII.GetBytes((string)x); Marshal.Copy(b, 0, at + o, b.Length); o += (b.Length + 8) / 8 * 8; }
+            else { byte[] b = Encoding.UTF8.GetBytes((string)x); Marshal.Copy(b, 0, at + o, b.Length); o += (b.Length + 8) / 8 * 8; }
         }
         return at;
     }
@@ -45,7 +45,7 @@ static class FakeGame
     static IntPtr Tagged(int tag, IntPtr p) { return (IntPtr)(p.ToInt64() | (long)tag << 48); }
     static IntPtr Int(int n) { return (IntPtr)(1L << 48 | (uint)n); }
     static IntPtr Bool(bool b) { return (IntPtr)(2L << 48 | 0xABCD00 | (b ? 1L : 0L)); }          // the engine leaves dirt above the first byte
-    static IntPtr Str(string s) { return Tagged(0x10, s.Length < 16 ? Block(1, 0, s.Length, 0, s) : Block(1, 0, s.Length, 0, Text(s))); }
+    static IntPtr Str(string s) { int n = Encoding.UTF8.GetByteCount(s); return Tagged(0x10, n < 16 ? Block(1, 0, n, 0, s) : Block(1, 0, n, 0, Text(s))); }
     static IntPtr Obj(params object[] fields) { var all = new object[5 + fields.Length]; for (int i = 0; i < 5; i++) all[i] = IntPtr.Zero; fields.CopyTo(all, 5); return Tagged(0x20, Block(all)); }
     static IntPtr List(params object[] items)
     {
@@ -173,6 +173,17 @@ static class FakeGame
                 IntPtr buckets = Block(0, 0, 0, 0, chain);
                 Marshal.WriteInt32(p, 0x10, 5); Marshal.WriteIntPtr(p, 0x18, buckets);
                 Marshal.WriteInt32(p, 0x20, 17); Marshal.WriteInt32(p, 0x24, 17); Marshal.WriteInt32(p, 0x28, 16);
+            }
+            if (line == "four")                                   // a full game: four players, names that are not plain letters
+            {
+                string[] who = { "Anna", "Łukasz Żółw", "Иван Дорожный", "雪だるま" };
+                for (int i = 0; i < 4; i++)
+                {
+                    string id = "{00000000-0000-0000-0000-00000000000" + (i + 1) + "}";
+                    Car("test_scout", id, 10 * i + 10, 20 * i + 10);
+                    Driver(who[i], "test_scout", id, i == 1);
+                }
+                Car("test_truck", "{00000000-0000-0000-0000-000000000009}", 50, 50);
             }
             if (line == "alone")                                  // single player: no ids, no player entry; heights follow level_us_08_01
             {

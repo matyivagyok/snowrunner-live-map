@@ -420,7 +420,7 @@ sealed class LiveFeed
                 list.Insert(0, new Dictionary<string, object> { { "name", me }, { "me", true }, { "garage", true }, { "level", level }, { "map", data == null ? level : data.Map(level) }, { "vehicle", "" }, { "x", null }, { "z", null } });
             }
             return new Dictionary<string, object> {
-                { "error", error }, { "version", version }, { "routes", routes },
+                { "error", error }, { "app", About.Version }, { "version", version }, { "routes", routes },
                 { "players", list.ToArray() },
                 { "vehicles", vehicles.Where(v => players.All(p => p.In == null || p.In.Guid != v.Guid)).Select(v => new Dictionary<string, object> {
                     { "id", v.Guid }, { "type", v.Type }, { "name", data == null ? v.Type : data.Vehicle(v.Type) }, { "x", v.X }, { "z", v.Z } }).ToArray() } };
@@ -445,9 +445,17 @@ sealed class MapServer
     {
         // Started twice: show the map that is already running.
         string first = "http://localhost:" + port + "/";
-        if (Running(first))
+        string other = Running(first);
+        if (other != null)
         {
-            Console.WriteLine("A térkép már fut: " + first);
+            if (other != About.Version)
+            {
+                Console.WriteLine(Say("Version " + (other == "" ? "1.2.0 or older" : other) + " of the map is still running, and this is " + About.Version + ".\nClose its black window first, then start this one again.",
+                                      "Még fut a térkép " + (other == "" ? "1.2.0-s vagy régebbi" : other + "-s") + " változata, ez pedig a " + About.Version + ".\nElőbb zárd be annak a fekete ablakát, aztán indítsd el újra ezt."));
+                Hold();
+                return 2;
+            }
+            Console.WriteLine(Say("The map is already running: ", "A térkép már fut: ") + first);
             if (open) Show(first);
             return 0;
         }
@@ -458,19 +466,20 @@ sealed class MapServer
             l.Prefixes.Add("http://localhost:" + p + "/");       // this computer only
             try { l.Start(); web = l; port = p; } catch (HttpListenerException) { l.Close(); }
         }
-        if (web == null) { Console.WriteLine("HIBA: a " + port + "-" + (port + 9) + " kapuk mind foglaltak. Zárj be néhány programot, és indítsd újra."); Hold(); return 2; }
+        if (web == null) { Console.WriteLine(Say("ERROR: ports " + port + "-" + (port + 9) + " are all in use. Close some programs and start again.", "HIBA: a " + port + "-" + (port + 9) + " kapuk mind foglaltak. Zárj be néhány programot, és indítsd újra.")); Hold(); return 2; }
         var server = new MapServer(tracker, dataDir);
         server.feed.Start();
         string url = "http://localhost:" + port + "/";
-        try { Console.Title = "SnowRunner élő térkép"; } catch (IOException) { }
+        string title = Say("SnowRunner live map", "SnowRunner élő térkép");
+        try { Console.Title = title; } catch (IOException) { }
         Console.WriteLine();
-        Console.WriteLine("  SnowRunner élő térkép " + About.Version);
+        Console.WriteLine("  " + title + " " + About.Version);
         Console.WriteLine();
-        Console.WriteLine("  A térkép itt van:  " + url);
-        Console.WriteLine("  Indítsd el a játékot, és tölts be egy pályát. A térkép magától megtalálja.");
+        Console.WriteLine(Say("  The map is here:  ", "  A térkép itt van:  ") + url);
+        Console.WriteLine(Say("  Start the game and load a map. The page finds it by itself.", "  Indítsd el a játékot, és tölts be egy pályát. A térkép magától megtalálja."));
         Console.WriteLine();
-        Console.WriteLine("  Ezt az ablakot hagyd nyitva. Ha bezárod, a térkép leáll.");
-        Console.WriteLine("  A program csak olvassa a játékot, és semmit nem küld az internetre.");
+        Console.WriteLine(Say("  Keep this window open. Closing it stops the map.", "  Ezt az ablakot hagyd nyitva. Ha bezárod, a térkép leáll."));
+        Console.WriteLine(Say("  The program only reads the game and sends nothing to the internet.", "  A program csak olvassa a játékot, és semmit nem küld az internetre."));
         Console.WriteLine();
         if (open) Show(url);
         while (true)
@@ -489,22 +498,27 @@ sealed class MapServer
         }
     }
 
+    // The window speaks Hungarian on a Hungarian Windows and English everywhere else; --lang decides otherwise.
+    public static string Language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+    static string Say(string english, string hungarian) { return Language == "hu" ? hungarian : english; }
+
     static void Show(string url)
     {
         try { Process.Start(url); }
-        catch (Exception) { Console.WriteLine("  Nem tudtam megnyitni a böngészőt. Másold be ezt a címet: " + url); }
+        catch (Exception) { Console.WriteLine(Say("  I could not open the browser. Copy this address into it: ", "  Nem tudtam megnyitni a böngészőt. Másold be ezt a címet: ") + url); }
     }
 
-    static bool Running(string url)
+    // null: nothing is there. Otherwise the version of the map that is running, empty before 1.3.0.
+    static string Running(string url)
     {
         try
         {
             var q = (HttpWebRequest)WebRequest.Create(url + "api/live?away=1");
             q.Timeout = 1500;
             q.Proxy = null;
-            using (var a = new StreamReader(q.GetResponse().GetResponseStream())) return a.ReadToEnd().Contains("\"players\"");
+            using (var a = new StreamReader(q.GetResponse().GetResponseStream())) { string all = a.ReadToEnd(); return all.Contains("\"players\"") ? Regex.Match(all, "\"app\":\"([\\d.]+)\"").Groups[1].Value : null; }
         }
-        catch (WebException) { return false; }
+        catch (WebException) { return null; }
     }
 
     [DllImport("kernel32.dll")] static extern uint GetConsoleProcessList(uint[] ids, uint count);
@@ -513,7 +527,7 @@ sealed class MapServer
     static void Hold()
     {
         if (GetConsoleProcessList(new uint[2], 2) != 1) return;
-        Console.WriteLine("Nyomj Entert a bezáráshoz.");
+        Console.WriteLine(Say("Press Enter to close.", "Nyomj Entert a bezáráshoz."));
         Console.ReadLine();
     }
 

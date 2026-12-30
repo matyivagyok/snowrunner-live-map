@@ -619,6 +619,7 @@ sealed class Tracker
         if (data == null || path != exe)
         {
             exe = path;
+            steam = path.IndexOf("steamapps", StringComparison.OrdinalIgnoreCase) >= 0;
             names = Names.Load(exe, Path.Combine(dataDir, "names.cache"));
             data = GameData.Load(Names.PakPath(exe));
         }
@@ -649,7 +650,8 @@ sealed class Tracker
 
     // The Steam name of whoever plays on this PC, to tell "you" from the others.
     public static string NameGiven;                       // --name
-    public static string Me() { return NameGiven ?? Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "LastGameNameUsed", null) as string; }
+    static bool steam = true;                             // another shop's copy knows nothing of the Steam name
+    public static string Me() { return NameGiven ?? (!steam ? null : Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "LastGameNameUsed", null) as string); }
 
     static void Find(LiveReader r, List<Vehicle> vehicles, List<Player> players)
     {

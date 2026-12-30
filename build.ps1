@@ -113,7 +113,7 @@ foreach ($n in 1, 2) {
     Write-Pak "level_us_08_0$n.pak" "[pct]/level_us_08_0${n}_height_map.pct" $ground
 }
 $fake = "$dir\Sources\Bin\FakeGame.exe"
-& $csc /nologo /optimize+ /platform:x64 "/out:$fake" (Join-Path $PSScriptRoot 'test\FakeGame.cs')
+& $csc /nologo /optimize+ /codepage:65001 /platform:x64 "/out:$fake" (Join-Path $PSScriptRoot 'test\FakeGame.cs')
 if ($LASTEXITCODE) { throw 'FakeGame build failed' }
 
 $psi = New-Object Diagnostics.ProcessStartInfo $fake
@@ -178,6 +178,16 @@ try {
     } finally { if (-not $web.HasExited) { $web.Kill(); $web.WaitForExit() } }
     $q = [Diagnostics.Process]::Start($psi); [void]$q.StandardOutput.ReadLine()
     try { $q.StandardInput.WriteLine('alone'); [void]$q.StandardOutput.ReadLine(); $w3 = (& $out where --pid $q.Id --data $dir --name Anna) -join "`n" } finally { $q.Kill(); $q.WaitForExit() }
+    $who = 'Anna', ([char]0x141 + 'ukasz ' + [char]0x17B + [char]0xF3 + [char]0x142 + 'w'), (-join [char[]](0x418, 0x432, 0x430, 0x43D, 0x20, 0x414, 0x43E, 0x440, 0x43E, 0x436, 0x43D, 0x44B, 0x439)), (-join [char[]](0x96EA, 0x3060, 0x308B, 0x307E))
+    # A full game of four, and a second start while the map is running
+    $q = [Diagnostics.Process]::Start($psi); [void]$q.StandardOutput.ReadLine(); $web = $null
+    try {
+        $q.StandardInput.WriteLine('four'); [void]$q.StandardOutput.ReadLine()
+        $web = Start-Process $out "map 8811 --no-open --name Anna --pid $($q.Id) --data `"$dir`"" -PassThru -WindowStyle Hidden
+        $wc4 = New-Object Net.WebClient; $wc4.Encoding = [Text.Encoding]::UTF8
+        for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 250; try { $four = $wc4.DownloadString('http://localhost:8811/api/live') | ConvertFrom-Json; if ($four.players.Count -ge 4) { break } } catch { } }
+        $again3 = (& $out map 8811 --no-open --lang en) -join "`n"; $again4 = (& $out map 8811 --no-open --lang hu) -join "`n"
+    } finally { if ($web -and -not $web.HasExited) { $web.Kill(); $web.WaitForExit() }; $q.Kill(); $q.WaitForExit() }
     Send-Line 'delivered'
     $m2 = @(Ask-Mcp (New-Call 8 'progress' @{ place = 'Michigan' })); $news = $m2[0].result.content[0].text -replace "`r", ''
     $live; $list; $news; $w1
@@ -191,6 +201,9 @@ try {
     [IO.File]::WriteAllLines("$dir\names.cache", $cached[0..($cached.Count - 2)])
     Save-Snap e2 | Out-Null; $again2 = [IO.File]::ReadAllLines("$dir\names.cache")
     $version = & $out version
+    $en = [regex]::Match($page, '(?s)\n  en: \{(.*?)\n  hu: \{'); $hu = [regex]::Match($page, '(?s)\n  hu: \{(.*?)\n  \} \};')
+    $keys = foreach ($x in $en, $hu) { , @([regex]::Matches($x.Groups[1].Value, '(?m)^    (\w+):') | ForEach-Object { $_.Groups[1].Value }) }
+    $words = @{ en = $keys[0].Count; same = ($keys[0] -join ',') -eq ($keys[1] -join ','); stray = $page.Replace($hu.Value, '') -match '[\u00e1\u00e9\u00ed\u00f3\u00f6\u0151\u00fa\u00fc\u0171]' }
     $r; $t1; $s2
     $checks = [ordered]@{
         'finished objective found by name' = $r -match '#1 RU_02_01_PROSPECTING_02_OBJ \(Georesearch\)'
@@ -234,6 +247,10 @@ try {
         'map: picture, north up'           = $north.B -gt 180 -and $north.R -lt 90 -and $south.R -gt 180 -and $south.B -lt 90
         'map: finer tile when close'       = $tileSize -eq '32x64'
         'map: page is served'              = $page -match '<title>SnowRunner'
+        'map: four players at once'        = $four.players.Count -eq 4 -and @($four.players | Where-Object me).Count -eq 1 -and ($four.players | Where-Object me).name -eq 'Anna' -and @($four.players | Where-Object { $null -eq $_.x }).Count -eq 0 -and $four.vehicles.Count -eq 1 -and (@($four.players | ForEach-Object z | Sort-Object) -join ',') -eq '10,30,50,70'
+        'map: names in any alphabet'       = -not (Compare-Object $who @($four.players | ForEach-Object name))
+        'map: second start, two languages' = $again3 -match 'already running' -and $again4 -notmatch 'already running' -and $again4 -match '8811'
+        'map: both languages are complete' = $words.en -gt 50 -and $words.same -and -not $words.stray
         'map: every id on the page is unique' = -not ([regex]::Matches($page, '\bid="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | Where-Object Count -gt 1)
         'same version everywhere'          = $version -match '^\d+\.\d+\.\d+$' -and $page.Contains(">v$version<") -and $m[0].result.serverInfo.version -eq $version -and (Get-Item $out).VersionInfo.FileVersion -eq "$version.0" -and (Get-Content (Join-Path $PSScriptRoot 'CHANGELOG.md') -Raw) -match "(?m)^## $([regex]::Escape($version)) "
         'map: strange requests refused'    = $refused -eq 8

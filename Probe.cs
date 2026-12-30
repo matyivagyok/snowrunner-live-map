@@ -16,6 +16,7 @@
 //   --saves <dir>  compare with the saves in that folder    --data <dir>  where snapshots and
 //                               the name cache go (default: next to Probe.exe)
 //   Watchtowers are followed too; "tower" as the task name judges all of them.
+//   --lang en|hu   language of the map's window (the page has a switch of its own)
 //   --name <name>  your name in the game, if it is not the one Steam used last
 //   options: --pid N   --threads N   --task "name or ID" (diff: judge that objective)
 using System;
@@ -35,7 +36,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(About.Version)]
 
 // The only place where the version is written. Raise it together with CHANGELOG.md.
-static class About { public const string Version = "1.2.0"; }
+static class About { public const string Version = "1.3.0"; }
 
 static class Native
 {
@@ -866,6 +867,11 @@ static class State
                     string remote = Path.Combine(u, @"1465360\remote");
                     if (Directory.Exists(remote)) files.AddRange(Directory.GetFiles(remote, "CompleteSave*.cfg"));
                 }
+            // Copies of the game from other shops keep them here. With Steam these would only be old leftovers.
+            string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"My Games\SnowRunner\base\storage");
+            if (files.Count == 0 && Directory.Exists(own))
+                foreach (string u in Directory.GetDirectories(own))
+                    if (!u.EndsWith("backupSlots")) files.AddRange(Directory.GetFiles(u, "CompleteSave*.cfg"));
         }
         return files;
     }
@@ -1164,6 +1170,7 @@ static class Program
             else if (argv[i] == "--task" && i + 1 < argv.Length) task = argv[++i];
             else if (argv[i] == "--saves" && i + 1 < argv.Length) savesDir = argv[++i];
             else if (argv[i] == "--no-open") open = false;
+            else if (argv[i] == "--lang" && i + 1 < argv.Length) MapServer.Language = argv[++i];
             else if (argv[i] == "--name" && i + 1 < argv.Length) Tracker.NameGiven = argv[++i];
             else if (argv[i] == "--data" && i + 1 < argv.Length) dataDir = argv[++i];
             else args.Add(argv[i]);

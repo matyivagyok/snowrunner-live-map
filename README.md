@@ -1,20 +1,21 @@
 # SnowRunner live map
 
 A live map for SnowRunner (Steam, Windows) that runs in your browser on your own PC. It shows where you and
-your co-op partner are, the parked trucks and trailers, tasks, cargo, upgrades and watchtowers, the route you
+your co-op partners are (up to four players), the parked trucks and trailers, tasks, cargo, upgrades and watchtowers, the route you
 planned on the game's map, and the way you have driven.
 
 It is **read-only**: the game process is opened with query and read rights only, and saves are never changed.
 Nothing is sent to the internet, and the page can only be opened from the same computer.
 
-The page is in Hungarian; the command line tools print English.
+The page is in English and Hungarian: it follows your browser, and there is a switch at the bottom right.
+Names of places, tasks and trucks are the English ones from the game.
 
 ## Use
 
 You need Windows 10 or 11 and the Steam version of the game.
 
-**Ready-made:** download `SnowRunnerTerkep.zip` from the [latest release](https://github.com/matyivagyok/snowrunner-live-map/releases/latest),
-unpack it and double-click `SnowRunnerTerkep.exe`.
+**Ready-made:** download `SnowRunnerLiveMap.zip` from the [latest release](https://github.com/matyivagyok/snowrunner-live-map/releases/latest),
+unpack it and double-click `SnowRunnerLiveMap.exe`.
 
 **From the sources:** the C# compiler that comes with Windows is enough:
 
@@ -26,6 +27,14 @@ Then start `Probe.exe` (the same program). It opens <http://localhost:8765/>. St
 Keep the black window open, closing it stops the map.
 
 Map pictures are drawn from the game files you have installed. None of them are in this repository.
+
+### If something is wrong
+
+- **Windows shows a blue "protected your PC" window.** The program is not signed. Run it only if you trust where you got it from,
+  or build it yourself from these sources. Do not switch off your antivirus for it.
+- **You are not on the map.** Get into a truck and wait up to half a minute. If your name in the game is not the one Steam used last,
+  start the program from a command line with `--name "Your name"`.
+- **Updating:** close the old black window first, and unpack the new version into a new folder.
 
 ## Other commands
 
@@ -43,9 +52,11 @@ Map pictures are drawn from the game files you have installed. None of them are 
 
 ## Limits
 
-- Tried on one PC, as a co-op guest and in single player. Hosting and other PCs are not well tested.
+- Tried with the real game on one PC only: in single player and as a co-op guest with one partner. Four players at once were
+  tried only with the stand-in game of the tests. Hosting and other PCs are not well tested.
+- Made for the Steam version. Copies from other shops may work, but nobody has tried them.
 - A game update can change the memory layout and break it until the program is adapted.
-- Only your own planned route is shown, not your partner's.
+- Only your own planned route is shown: the game does not send the routes of the others.
 - The program is not signed, and it reads the memory of another program, so Windows or an antivirus may warn about it.
 
 ## Files
@@ -63,8 +74,8 @@ Map pictures are drawn from the game files you have installed. None of them are 
 
 Élő SnowRunner-térkép a böngészőben: hol vagytok, mi van a közelben, milyen küldetések, rakományok és fejlesztések
 vannak a pályán, és merre vezet a beállított útvonalad. Csak olvassa a játékot, semmit nem ír bele, és semmit nem küld
-az internetre. Töltsd le a `SnowRunnerTerkep.zip` fájlt a [kiadások](https://github.com/matyivagyok/snowrunner-live-map/releases/latest)
-közül, csomagold ki, kattints duplán a `SnowRunnerTerkep.exe` fájlra, aztán tölts be egy pályát a játékban.
+az internetre. Töltsd le a `SnowRunnerLiveMap.zip` fájlt a [kiadások](https://github.com/matyivagyok/snowrunner-live-map/releases/latest)
+közül, csomagold ki, kattints duplán a `SnowRunnerLiveMap.exe` fájlra, aztán tölts be egy pályát a játékban.
 
 ## Versions
 

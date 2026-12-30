@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="hu">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SnowRunner élő térkép</title>
+<title>SnowRunner live map</title>
 <style>
 :root {
   --ground: #14181b; --panel: #1b2024; --raised: #262d32; --line: #353e45;
-  --ink: #eef1f2; --soft: #aab5bc; --me: #f2c230; --mate: #5cc3f2;
+  --ink: #eef1f2; --soft: #aab5bc; --me: #f2c230;
   --task: #f2c230; --cargo: #e58a4b; --vehicle: #b9c6ce; --service: #7fce8d; --upgrade: #c79bf0; --tower: #8fb7ff;
   color-scheme: dark;
 }
@@ -82,6 +82,7 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 #card li.done { color: var(--soft); text-decoration: line-through; } #card li.done svg { color: var(--service); }
 #card li small { display: block; color: var(--soft); text-decoration: none; }
 footer { display: flex; justify-content: space-between; gap: 1rem; padding: .5rem 1rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .8125rem; }
+#about { display: flex; gap: .75rem; white-space: nowrap; } #lang { border: 0; padding: 0; background: none; } #lang:hover { text-decoration: underline; }
 footer a { color: inherit; text-decoration: none; } footer a:hover { text-decoration: underline; }
 @media (max-width: 760px) { body { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } aside { border-left: 0; border-top: 1px solid var(--line); } #card { max-height: 60%; } }
 @media (prefers-reduced-motion: no-preference) { .row, .who, #kinds button, #tools button { transition: background-color .15s; } }
@@ -107,48 +108,197 @@ footer a { color: inherit; text-decoration: none; } footer a:hover { text-decora
   <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </svg>
 
-<main id="map" aria-label="Térkép">
+<main id="map" data-label="map">
   <img id="pic" alt="" draggable="false" hidden>
   <div id="tiles"></div>
   <canvas id="trail"></canvas>
   <div id="marks"></div>
   <div id="people-marks"></div>
   <div id="tools">
-    <button id="follow" aria-pressed="true">Követés</button>
-    <div id="zoom"><button id="out" aria-label="Kicsinyítés">−</button><button id="in" aria-label="Nagyítás">+</button></div>
-    <select id="level" aria-label="Pálya"></select>
-    <button id="waymode" title="Mennyi látsszon a megtett útból"></button>
+    <button id="follow" aria-pressed="true" data-t="follow"></button>
+    <div id="zoom"><button id="out" data-label="zoomOut">−</button><button id="in" data-label="zoomIn">+</button></div>
+    <select id="level" data-label="level"></select>
+    <button id="waymode" data-label="wayHint"></button>
   </div>
-  <div id="note" role="status">Csatlakozás a játékhoz…</div>
+  <div id="note" role="status" data-t="connecting"></div>
   <div id="tip" hidden></div>
 </main>
 
 <aside>
   <div id="people"></div>
   <div id="find">
-    <h1 id="head">A közeledben</h1>
-    <input id="q" type="search" placeholder="Keresés: küldetés, rakomány, kocsi" aria-label="Keresés">
+    <h1 id="head" data-t="nearYou"></h1>
+    <input id="q" type="search" data-label="search">
     <div id="kinds"></div>
   </div>
   <ul id="list"></ul>
   <section id="card" hidden aria-live="polite"></section>
-  <footer><span id="foot">Küldetések betöltése…</span><a href="https://github.com/matyivagyok/snowrunner-live-map/releases" target="_blank" rel="noreferrer" title="Kiadások a GitHubon">v{{version}}</a></footer>
+  <footer><span id="foot" data-t="loading"></span><span id="about"><button id="lang" type="button"></button><a href="https://github.com/matyivagyok/snowrunner-live-map/releases" target="_blank" rel="noreferrer" data-label="releases">v{{version}}</a></span></footer>
 </aside>
 
 <script>
 'use strict';
 const $ = id => document.getElementById(id), SVG = 'http://www.w3.org/2000/svg';
-const KINDS = {
-  task:    { name: 'Küldetések',     color: '--task',    on: true },
-  cargo:   { name: 'Rakomány',       color: '--cargo',   on: true },
-  vehicle: { name: 'Járművek',       color: '--vehicle', on: true },
-  service: { name: 'Szolgáltatások', color: '--service', on: true },
-  upgrade: { name: 'Fejlesztések',   color: '--upgrade', on: true },
-  tower:   { name: 'Kilátók',        color: '--tower',   on: true } };
-const SERVICE = { garage: 'Garázs', fuel: 'Üzemanyag', repair: 'Javítás', trailers: 'Utánfutóbolt', gateway: 'Átjáró', water: 'Víz' };
-const STATE = { active: 'Folyamatban', available: 'Elérhető', locked: 'Zárolt', finished: 'Kész' };
-const num = n => Math.round(n).toLocaleString('hu-HU');
-const metres = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km';
+/* ---- languages: every text of the page is here, one line for each in both ---- */
+const LANGS = {
+  en: {
+    locale: 'en-GB',
+    other: 'Magyar',
+    title: 'SnowRunner live map',
+    map: 'Map',
+    follow: 'Follow',
+    zoomOut: 'Zoom out',
+    zoomIn: 'Zoom in',
+    level: 'Map',
+    wayHint: 'How much of the way driven is shown',
+    ways: { short: 'Trail: 2 km', all: 'Trail: all', off: 'Trail: off' },
+    connecting: 'Connecting to the game…',
+    nearYou: 'Near you',
+    onMap: 'On this map',
+    search: 'Search: task, cargo, truck',
+    loading: 'Loading tasks…',
+    drawing: 'Drawing the map. The first time takes a few seconds…',
+    releases: 'Releases on GitHub',
+    kinds: { task: 'Tasks', cargo: 'Cargo', vehicle: 'Vehicles', service: 'Services', upgrade: 'Upgrades', tower: 'Watchtowers' },
+    service: { garage: 'Garage', fuel: 'Fuel', repair: 'Repair', trailers: 'Trailer store', gateway: 'Gateway', water: 'Water' },
+    state: { active: 'In progress', available: 'Available', locked: 'Locked', finished: 'Done' },
+    winds: ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'],
+    gatewayTo: to => 'Gateway: ' + to,
+    cargo: 'Cargo',
+    upgrade: 'Upgrade',
+    taken: 'Already taken',
+    haveTruck: 'you own a truck for it',
+    tower: 'Watchtower',
+    found: 'Discovered',
+    notFound: 'Not discovered yet',
+    money: n => '$' + n,
+    visit: 'Visit the place',
+    deliver: 'Deliver the vehicle',
+    trailer: 'Trailer or cargo',
+    parked: 'Parked vehicle',
+    noMatch: 'Nothing found. Turn on more filters or search for something else.',
+    noMap: 'Load a map in the game, and what is near you appears here.',
+    route: (n, d) => `route: ${n} point${n > 1 ? 's' : ''}${d ? ', ' + d : ''}`,
+    inGarage: 'in the garage',
+    standing: 'standing',
+    you: ' (you)',
+    noPlace: 'position not visible',
+    close: 'Close',
+    pickUp: (place, where) => 'Pick up at ' + place + (where ? ', ' + where : ''),
+    noSource: 'No fixed pick-up point on this map',
+    bringTo: to => 'To: ' + to,
+    first: list => 'Needs first: ' + list,
+    neededFor: list => 'Needed for: ' + list,
+    inGame: name => 'Called in the game: ' + name,
+    fits: truck => 'Fits: ' + truck,
+    own: 'You own one',
+    notOwn: 'You do not own one',
+    youDrive: 'you are driving it',
+    drives: name => name + ' is driving it',
+    parkedHere: where => 'one is parked on this map' + (where ? ', ' + where : ''),
+    cargoHere: 'Cargo to pick up',
+    foot: (map, done, all) => `${map}: ${done}/${all} tasks done`,
+    footTowers: (got, all) => `, ${got}/${all} watchtowers`,
+    footAge: min => `. Updated ${min} min ago.`,
+    noPicture: 'There is no picture for this map, but the places are shown.',
+    stopped: 'The map program has stopped. Start it again and this page carries on by itself.',
+    notes: { notRunning: 'SnowRunner is not running. Start it and load a map.', noLevel: 'The game is running, but no map is loaded. Load one and it appears by itself.',
+      noPlayer: 'A map is loaded, but I cannot see which truck you are in. Get into one, or choose a map above.', refused: 'Windows does not allow reading the game. If the game runs as administrator, start the map the same way.' },
+    parts: [ ['Active suspension', 'Raise or lower the truck while driving. Up, it does not get stuck so easily in deep mud, snow and rocks; down, it is steadier on roads.'],
+      ['Highest suspension', 'The most ground clearance for this truck: it gets stuck less, but its centre of gravity is higher.'],
+      ['Raised suspension', 'More ground clearance: it gets stuck less in deep mud, snow and rocks, and bigger tyres may fit.'],
+      ['All-wheel drive (AWD)', 'All wheels pull when you switch it on. One of the most useful upgrades in mud, in snow and uphill.'],
+      ['Differential lock', 'When one wheel spins, the others still pull. A great help in mud and on uneven ground.'],
+      ['Engine', 'Another engine, usually a stronger one: it pulls better uphill and with heavy cargo.'],
+      ['Gearbox', 'Another gearbox with other ratios.'], ['Winch', 'A better winch for getting out.'],
+      ['Metal detector', 'Finds buried things. Some tasks need it.'], ['Wheels', 'New wheels for this vehicle.'] ],
+  },
+  hu: {
+    locale: 'hu-HU',
+    other: 'English',
+    title: 'SnowRunner élő térkép',
+    map: 'Térkép',
+    follow: 'Követés',
+    zoomOut: 'Kicsinyítés',
+    zoomIn: 'Nagyítás',
+    level: 'Pálya',
+    wayHint: 'Mennyi látsszon a megtett útból',
+    ways: { short: 'Megtett út: 2 km', all: 'Megtett út: teljes', off: 'Megtett út: ki' },
+    connecting: 'Csatlakozás a játékhoz…',
+    nearYou: 'A közeledben',
+    onMap: 'A pályán',
+    search: 'Keresés: küldetés, rakomány, kocsi',
+    loading: 'Küldetések betöltése…',
+    drawing: 'A térkép rajzolása, első alkalommal néhány másodperc…',
+    releases: 'Kiadások a GitHubon',
+    kinds: { task: 'Küldetések', cargo: 'Rakomány', vehicle: 'Járművek', service: 'Szolgáltatások', upgrade: 'Fejlesztések', tower: 'Kilátók' },
+    service: { garage: 'Garázs', fuel: 'Üzemanyag', repair: 'Javítás', trailers: 'Utánfutóbolt', gateway: 'Átjáró', water: 'Víz' },
+    state: { active: 'Folyamatban', available: 'Elérhető', locked: 'Zárolt', finished: 'Kész' },
+    winds: ['északra', 'északkeletre', 'keletre', 'délkeletre', 'délre', 'délnyugatra', 'nyugatra', 'északnyugatra'],
+    gatewayTo: to => 'Átjáró: ' + to,
+    cargo: 'Rakomány',
+    upgrade: 'Fejlesztés',
+    taken: 'Már felvettétek',
+    haveTruck: 'van ilyen kocsid',
+    tower: 'Kilátó',
+    found: 'Felfedezve',
+    notFound: 'Még nincs felfedezve',
+    money: n => n + ' pénz',
+    visit: 'Helyszín felkeresése',
+    deliver: 'Jármű leszállítása',
+    trailer: 'Utánfutó vagy rakomány',
+    parked: 'Letett kocsi',
+    noMatch: 'Nincs találat. Kapcsolj be több szűrőt, vagy írj mást a keresőbe.',
+    noMap: 'Tölts be egy pályát a játékban, és itt megjelenik, mi van a közeledben.',
+    route: (n, d) => `útvonal: ${n} pont${d ? ', ' + d : ''}`,
+    inGarage: 'garázsban',
+    standing: 'áll',
+    you: ' (te)',
+    noPlace: 'helye nem látszik',
+    close: 'Bezárás',
+    pickUp: (place, where) => 'Felvehető itt: ' + place + (where ? ', ' + where : ''),
+    noSource: 'Ezen a pályán nincs állandó felvevőhelye',
+    bringTo: to => 'Ide: ' + to,
+    first: list => 'Előbb kell: ' + list,
+    neededFor: list => 'Kell ide: ' + list,
+    inGame: name => 'A játékban így hívják: ' + name,
+    fits: truck => 'Ehhez: ' + truck,
+    own: 'Van ilyen kocsid',
+    notOwn: 'Nincs ilyen kocsid',
+    youDrive: 'most te vezeted',
+    drives: name => 'most ' + name + ' vezeti',
+    parkedHere: where => 'egy itt áll a pályán' + (where ? ', ' + where : ''),
+    cargoHere: 'Felvehető rakomány',
+    foot: (map, done, all) => `${map}: ${done}/${all} küldetés kész`,
+    footTowers: (got, all) => `, ${got}/${all} kilátó`,
+    footAge: min => `. ${min} perce frissült.`,
+    noPicture: 'Ehhez a pályához nem találtam térképképet, de a helyszínek így is látszanak.',
+    stopped: 'A térképprogram leállt. Indítsd el újra, és ez az oldal magától folytatja.',
+    notes: { notRunning: 'A SnowRunner nem fut. Indítsd el, és tölts be egy pályát.', noLevel: 'A játék fut, de nincs betöltött pálya. Tölts be egyet, és magától megjelenik.',
+      noPlayer: 'A pálya be van töltve, de nem látom, melyik kocsiban ülsz. Ülj be egybe, vagy válassz pályát fent.', refused: 'A Windows nem engedi olvasni a játékot. Ha a játék rendszergazdaként fut, indítsd így a térképet is.' },
+    parts: [ ['Állítható felfüggesztés', 'Menet közben emelheted a kocsit. Mély sárban, hóban és sziklán nem akad fenn, úton pedig leengedve stabilabb.'],
+      ['Legmagasabb felfüggesztés', 'A legnagyobb hasmagasság ehhez a kocsihoz: ritkábban akadsz fenn, de magasabbra kerül a súlypontja.'],
+      ['Emelt felfüggesztés', 'Nagyobb hasmagasság: mély sárban, hóban és sziklán ritkábban akadsz fenn, és nagyobb kerék is férhet alá.'],
+      ['Összkerékhajtás (AWD)', 'Minden kerék hajt, amikor bekapcsolod. Sárban, hóban és emelkedőn ez az egyik legtöbbet érő fejlesztés.'],
+      ['Differenciálzár', 'Ha az egyik kerék elpörög, a többi akkor is húz. Sárban és egyenetlen terepen sokat segít.'],
+      ['Motor', 'Másik, általában erősebb motor: nehéz rakománnyal és emelkedőn jobban húz.'],
+      ['Váltó', 'Másik váltó, más áttételekkel.'], ['Csörlő', 'Jobb csörlő a kimentéshez.'],
+      ['Fémdetektor', 'Elásott, rejtett dolgokat keres. Egyes küldetésekhez is kell.'], ['Kerék', 'Új kerék ehhez a járműhöz.'] ],
+  } };
+let lang = (navigator.languages || [navigator.language || '']).some(l => /^hu/i.test(l)) ? 'hu' : 'en';
+try { if (LANGS[localStorage.lang]) lang = localStorage.lang; } catch (e) { }
+const T = LANGS[lang];
+document.documentElement.lang = lang; document.title = T.title;
+for (const e of document.querySelectorAll('[data-t]')) e.textContent = T[e.dataset.t];
+for (const e of document.querySelectorAll('[data-label]')) { const t = T[e.dataset.label]; if (e.id === 'q') e.placeholder = t; else if (e.tagName !== 'MAIN') e.title = t; e.setAttribute('aria-label', t); }
+$('lang').textContent = T.other;
+$('lang').onclick = () => { try { localStorage.lang = lang === 'hu' ? 'en' : 'hu'; } catch (e) { } location.reload(); };
+
+const KINDS = {};
+for (const k of ['task', 'cargo', 'vehicle', 'service', 'upgrade', 'tower']) KINDS[k] = { name: T.kinds[k], color: '--' + k, on: true };
+const SERVICE = T.service, STATE = T.state;
+const num = n => Math.round(n).toLocaleString(T.locale);
+const metres = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toLocaleString(T.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' km';
 
 let world = null, live = null, progress = null, level = null, picked = null, items = [], choice = null, follow = true;
 let view = { x: 0, z: 0, s: 1 }, moved = false;          // centre in metres, pixels per metre
@@ -184,8 +334,7 @@ const m0 = () => { const m = me(); return m && m.level === level; };
 const origin = () => { const m = me(); return m && m.level === level ? m : null; };
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const bearing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z) * 180 / Math.PI;
-const WINDS = ['északra', 'északkeletre', 'keletre', 'délkeletre', 'délre', 'délnyugatra', 'nyugatra', 'északnyugatra'];
-const wind = (a, b) => WINDS[Math.round((bearing(a, b) + 360) / 45) % 8];
+const wind = (a, b) => T.winds[Math.round((bearing(a, b) + 360) / 45) % 8];
 
 /* ---- list of everything on the map ---- */
 function build() {
@@ -193,12 +342,12 @@ function build() {
   if (!world) return;
   const at = new Map(world.places.map(p => [p.id, p])), st = progress && progress.tasks || {};
   for (const p of world.places) {
-    if (p.kind === 'cargo' && p.cargo.length) items.push({ key: p.id, kind: 'cargo', icon: 'cargo', name: p.name || 'Rakomány', sub: p.cargo.join(', '), spots: [p], cargo: p.cargo });
-    else if (p.kind in SERVICE) items.push({ key: p.id, kind: 'service', icon: p.kind, name: p.to ? 'Átjáró: ' + p.to : p.name || SERVICE[p.kind], sub: SERVICE[p.kind], spots: [p] });
+    if (p.kind === 'cargo' && p.cargo.length) items.push({ key: p.id, kind: 'cargo', icon: 'cargo', name: p.name || T.cargo, sub: p.cargo.join(', '), spots: [p], cargo: p.cargo });
+    else if (p.kind in SERVICE) items.push({ key: p.id, kind: 'service', icon: p.kind, name: p.to ? T.gatewayTo(p.to) : p.name || SERVICE[p.kind], sub: SERVICE[p.kind], spots: [p] });
     else if (p.kind === 'upgrade') { const got = progress && progress.upgrades && progress.upgrades[p.id]; const u = p.upgrades.map(describe), own = u.some(x => x.own.length);
-      items.push({ key: p.id, kind: 'upgrade', icon: 'upgrade', upgrades: u, name: u.length ? u.map(x => x.name).join(', ') : p.name || 'Fejlesztés', spots: [p], idle: got,
-        sub: [got ? 'Már felvettétek' : '', u.length && u[0].trucks.length ? u[0].trucks.map(t => t.name).slice(0, 3).join(', ') : '', !got && own ? 'van ilyen kocsid' : ''].filter(Boolean).join(' · ') }); }
-    else if (p.kind === 'tower') { const got = progress && progress.towers && progress.towers[p.id]; items.push({ key: p.id, kind: 'tower', icon: 'tower', name: 'Kilátó', sub: got ? 'Felfedezve' : progress && progress.towers ? 'Még nincs felfedezve' : '', spots: [p], idle: got }); }
+      items.push({ key: p.id, kind: 'upgrade', icon: 'upgrade', upgrades: u, name: u.length ? u.map(x => x.name).join(', ') : p.name || T.upgrade, spots: [p], idle: got,
+        sub: [got ? T.taken : '', u.length && u[0].trucks.length ? u[0].trucks.map(t => t.name).slice(0, 3).join(', ') : '', !got && own ? T.haveTruck : ''].filter(Boolean).join(' · ') }); }
+    else if (p.kind === 'tower') { const got = progress && progress.towers && progress.towers[p.id]; items.push({ key: p.id, kind: 'tower', icon: 'tower', name: T.tower, sub: got ? T.found : progress && progress.towers ? T.notFound : '', spots: [p], idle: got }); }
   }
   for (const t of world.tasks) {
     const s = st[t.id] || { state: '' };
@@ -209,32 +358,24 @@ function build() {
     if (!spots.length) spots = [t.giver, ...t.zones].map(i => at.get(i)).filter(Boolean);
     const todo = open.map(partText).join(', ');
     items.push({ key: t.id, kind: 'task', icon: 'task', name: t.title, task: t, state: s, spots, idle: s.state !== 'active',
-      sub: [STATE[s.state], s.state === 'active' ? todo : t.money ? num(t.money) + ' pénz' : ''].filter(Boolean).join(' · ') });
+      sub: [STATE[s.state], s.state === 'active' ? todo : t.money ? T.money(num(t.money)) : ''].filter(Boolean).join(' · ') });
   }
 }
-const PARTS = [
-  [/suspension_active/, 'Állítható felfüggesztés', 'Menet közben emelheted a kocsit. Mély sárban, hóban és sziklán nem akad fenn, úton pedig leengedve stabilabb.'],
-  [/suspension_ultimate/, 'Legmagasabb felfüggesztés', 'A legnagyobb hasmagasság ehhez a kocsihoz: ritkábban akadsz fenn, de magasabbra kerül a súlypontja.'],
-  [/suspension/, 'Emelt felfüggesztés', 'Nagyobb hasmagasság: mély sárban, hóban és sziklán ritkábban akadsz fenn, és nagyobb kerék is férhet alá.'],
-  [/allwheel|transferbox/, 'Összkerékhajtás (AWD)', 'Minden kerék hajt, amikor bekapcsolod. Sárban, hóban és emelkedőn ez az egyik legtöbbet érő fejlesztés.'],
-  [/diff_lock/, 'Differenciálzár', 'Ha az egyik kerék elpörög, a többi akkor is húz. Sárban és egyenetlen terepen sokat segít.'],
-  [/engine/, 'Motor', 'Másik, általában erősebb motor: nehéz rakománnyal és emelkedőn jobban húz.'],
-  [/gearbox/, 'Váltó', 'Másik váltó, más áttételekkel.'], [/winch/, 'Csörlő', 'Jobb csörlő a kimentéshez.'],
-  [/detector/, 'Fémdetektor', 'Elásott, rejtett dolgokat keres. Egyes küldetésekhez is kell.'], [/wheel|tire/, 'Kerék', 'Új kerék ehhez a járműhöz.'] ];
+const PARTS = [/suspension_active/, /suspension_ultimate/, /suspension/, /allwheel|transferbox/, /diff_lock/, /engine/, /gearbox/, /winch/, /detector/, /wheel|tire/];       // texts: T.parts
 function describe(u) {
-  const k = PARTS.find(x => x[0].test(u.id.toLowerCase())) || [null, 'Fejlesztés', ''], mine = new Set(progress && progress.owned || []);
-  return { name: k[1], what: k[2], title: u.title, trucks: u.trucks, own: u.trucks.filter(t => mine.has(t.type)) };
+  const k = T.parts[PARTS.findIndex(x => x.test(u.id.toLowerCase()))] || [T.upgrade, ''], mine = new Set(progress && progress.owned || []);
+  return { name: k[0], what: k[1], title: u.title, trucks: u.trucks, own: u.trucks.filter(t => mine.has(t.type)) };
 }
 function partText(p) {
   if (p.kind === 'cargo') return `${p.name} ${p.done}/${p.needed}`;
-  if (p.kind === 'visit') return p.to || 'Helyszín felkeresése';
-  return 'Jármű leszállítása';
+  if (p.kind === 'visit') return p.to || T.visit;
+  return T.deliver;
 }
 function vehicles() {
   if (!live) return [];
   const m = me();
   if (!m || m.level !== level) return [];
-  return live.vehicles.map(v => ({ key: v.id, kind: 'vehicle', icon: /trailer|cargo_|semi/.test(v.type) ? 'trailer' : 'vehicle', name: v.name, sub: /trailer|cargo_|semi/.test(v.type) ? 'Utánfutó vagy rakomány' : 'Letett kocsi', spots: [v], idle: true }));
+  return live.vehicles.map(v => ({ key: v.id, kind: 'vehicle', icon: /trailer|cargo_|semi/.test(v.type) ? 'trailer' : 'vehicle', name: v.name, sub: /trailer|cargo_|semi/.test(v.type) ? T.trailer : T.parked, spots: [v], idle: true }));
 }
 function near(item, from) {
   if (!item.spots.length) return null;
@@ -244,9 +385,9 @@ function near(item, from) {
   return best;
 }
 function visible() {
-  const q = $('q').value.trim().toLocaleLowerCase('hu');
+  const q = $('q').value.trim().toLocaleLowerCase(lang);
   return [...items, ...vehicles()].filter(i => KINDS[i.kind].on
-    && (q ? (i.name + ' ' + i.sub + ' ' + (i.task ? i.task.steps.join(' ') : '')).toLocaleLowerCase('hu').includes(q)
+    && (q ? (i.name + ' ' + i.sub + ' ' + (i.task ? i.task.steps.join(' ') : '')).toLocaleLowerCase(lang).includes(q)
           : !(i.kind === 'task' && i.state.state === 'locked') && !(i.kind === 'upgrade' && i.idle) ));
 }
 
@@ -254,7 +395,7 @@ function visible() {
 function drawList() {
   const from = origin(), all = visible().map(i => ({ i, n: near(i, from) })).filter(x => x.n);
   all.sort((a, b) => from ? a.n.d - b.n.d : a.i.name.localeCompare(b.i.name));
-  $('head').textContent = from ? 'A közeledben' : 'A pályán';
+  $('head').textContent = from ? T.nearYou : T.onMap;
   const list = $('list'), top = list.scrollTop, focus = document.activeElement && document.activeElement.dataset.key;
   list.replaceChildren(...all.slice(0, 80).map(({ i, n }) => {
     const b = el('button', { className: 'row' + (choice === i.key ? ' on' : ''), type: 'button' }, icon(i.icon),
@@ -264,7 +405,7 @@ function drawList() {
     b.onclick = () => choose(i.key, true);
     return el('li', {}, b);
   }));
-  if (!all.length) list.append(el('li', { className: 'empty', textContent: world ? 'Nincs találat. Kapcsolj be több szűrőt, vagy írj mást a keresőbe.' : 'Tölts be egy pályát a játékban, és itt megjelenik, mi van a közeledben.' }));
+  if (!all.length) list.append(el('li', { className: 'empty', textContent: world ? T.noMatch : T.noMap }));
   list.scrollTop = top;
   if (focus) { const b = [...list.querySelectorAll('.row')].find(x => x.dataset.key === focus); if (b) b.focus({ preventScroll: true }); }
   drawMarks(all.map(x => x.i));
@@ -312,17 +453,17 @@ const route = () => live && live.routes && live.routes[level] || [];
 function routeText() {
   const m = me(), n = route().length, r = m && m.me && !m.garage && m.level === level ? [[m.x, m.z], ...route()] : route(); let d = 0;
   for (let i = 1; i < r.length; i++) d += Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]);
-  return n ? `útvonal: ${n} pont${d ? ', ' + metres(d) : ''}` : '';
+  return n ? T.route(n, d ? metres(d) : '') : '';
 }
 function drawPeople() {
   const m = me(), list = live ? [...live.players].sort((a, b) => b.me - a.me) : [];
   $('people').hidden = !list.length;
   $('people').replaceChildren(...list.map(p => {
-    const s = shown.get(p.name), right = p.garage ? 'garázsban' : p === m ? (s && s.speed > 1 ? Math.round(s.speed) + ' km/h' : 'áll')
+    const s = shown.get(p.name), right = p.garage ? T.inGarage : p === m ? (s && s.speed > 1 ? Math.round(s.speed) + ' km/h' : T.standing)
       : m && p.x != null && p.level === m.level ? metres(distance(m, p)) : '';
-    const b = el('button', { className: 'who', type: 'button' }, el('i'), el('strong', { textContent: p.name + (p.me ? ' (te)' : '') }), el('span', { textContent: right }),
-      el('small', { textContent: [p.vehicle, p.map, p.me ? routeText() : '', p.x == null && !p.garage ? 'helye nem látszik' : p !== m && m && p.level === m.level ? wind(m, p) : ''].filter(Boolean).join(' · ') }));
-    b.style.setProperty('--c', p.me ? 'var(--me)' : 'var(--mate)');
+    const b = el('button', { className: 'who', type: 'button' }, el('i'), el('strong', { textContent: p.name + (p.me ? T.you : '') }), el('span', { textContent: right }),
+      el('small', { textContent: [p.vehicle, p.level !== level ? p.map : '', p.me ? routeText() : '', p.x == null && !p.garage ? T.noPlace : p !== m && m && p.level === m.level ? wind(m, p) : ''].filter(Boolean).join(' · ') }));
+    b.style.setProperty('--c', color(p));
     b.disabled = p.x == null;
     b.onclick = () => { if (p.level !== level) { picked = null; setLevel(p.level); } setFollow(p === m); view.x = p.x; view.z = p.z; if (view.s < 1) view.s = 1.2; place(); };
     return b;
@@ -338,34 +479,34 @@ function drawCard() {
   const c = $('card'), i = [...items, ...vehicles()].find(x => x.key === choice);
   c.hidden = !i;
   if (!i) return;
-  const from = origin(), n = near(i, from), close = el('button', { type: 'button', ariaLabel: 'Bezárás' }, icon('close'));
+  const from = origin(), n = near(i, from), close = el('button', { type: 'button', ariaLabel: T.close }, icon('close'));
   close.onclick = () => choose(i.key, false);
   const lines = el('ul'), line = (ic, text, sub, done) => lines.append(el('li', { className: done ? 'done' : '' }, icon(done ? 'ok' : ic), el('span', {}, text, sub ? el('small', { textContent: sub }) : null)));
   const source = name => {
     const s = items.filter(x => x.kind === 'cargo' && x.cargo.includes(name)).map(x => ({ x, n: near(x, from) })).sort((a, b) => (a.n.d || 0) - (b.n.d || 0))[0];
-    return s ? 'Felvehető itt: ' + s.x.name + (s.n.d != null ? ', ' + metres(s.n.d) + ' ' + wind(from, s.n.spot) : '') : 'Ezen a pályán nincs állandó felvevőhelye';
+    return s ? T.pickUp(s.x.name, s.n.d != null ? metres(s.n.d) + ' ' + wind(from, s.n.spot) : '') : T.noSource;
   };
   if (i.task) {
     const s = i.state;
     if (s.parts && s.parts.length) for (const p of s.parts) {
       const done = p.done >= p.needed;
-      line(p.kind === 'cargo' ? 'cargo' : p.kind === 'visit' ? 'pin' : 'trailer', partText(p), done ? '' : [p.kind !== 'visit' && p.to ? 'Ide: ' + p.to : '', p.kind === 'cargo' ? source(p.name) : ''].filter(Boolean).join('. '), done);
+      line(p.kind === 'cargo' ? 'cargo' : p.kind === 'visit' ? 'pin' : 'trailer', partText(p), done ? '' : [p.kind !== 'visit' && p.to ? T.bringTo(p.to) : '', p.kind === 'cargo' ? source(p.name) : ''].filter(Boolean).join('. '), done);
     } else for (const x of i.task.steps) line('pin', x);
-    if (s.first) line('task', 'Előbb kell: ' + s.first.join(', '));
+    if (s.first) line('task', T.first(s.first.join(', ')));
   } else if (i.cargo) for (const x of i.cargo) {
     const need = items.filter(t => t.task && (t.state.parts || []).some(p => p.kind === 'cargo' && p.name === x && p.done < p.needed));
-    line('cargo', x, need.length ? 'Kell ide: ' + need.map(t => t.name).join(', ') : '');
+    line('cargo', x, need.length ? T.neededFor(need.map(t => t.name).join(', ')) : '');
   }
   for (const u of i.upgrades || []) {
-    line('upgrade', u.what, u.title ? 'A játékban így hívják: ' + u.title : '');
+    line('upgrade', u.what, u.title ? T.inGame(u.title) : '');
     for (const t of u.trucks) {
       const here = m0() ? live.vehicles.filter(v => v.type === t.type).map(v => ({ v, d: from ? distance(from, v) : 0 })).sort((a, b) => a.d - b.d)[0] : null, inIt = m0() && live.players.find(p => p.vehicle === t.name && p.level === level);
-      line('vehicle', 'Ehhez: ' + t.name, [u.own.includes(t) ? 'Van ilyen kocsid' : 'Nincs ilyen kocsid', inIt ? 'most ' + (inIt.me ? 'te' : inIt.name) + ' vezeti' : here ? 'egy itt áll a pályán' + (from ? ', ' + metres(here.d) + ' ' + wind(from, here.v) : '') : ''].filter(Boolean).join(', '));
+      line('vehicle', T.fits(t.name), [u.own.includes(t) ? T.own : progress && progress.owned && progress.owned.length ? T.notOwn : '', inIt ? (inIt.me ? T.youDrive : T.drives(inIt.name)) : here ? T.parkedHere(from ? metres(here.d) + ' ' + wind(from, here.v) : '') : ''].filter(Boolean).join(', '));
     }
   }
   c.replaceChildren(el('header', {}, el('h2', { textContent: i.name }), close),
-    el('p', { textContent: [i.task ? STATE[i.state.state] : i.kind === 'cargo' ? 'Felvehető rakomány' : i.sub, n && n.d != null ? metres(n.d) + ' ' + wind(from, n.spot) : ''].filter(Boolean).join(' · ') }),
-    ...(i.task && i.task.money + i.task.xp ? [el('p', { className: 'pay', textContent: `${num(i.task.money)} pénz, ${num(i.task.xp)} XP` })] : []), lines);
+    el('p', { textContent: [i.task ? STATE[i.state.state] : i.kind === 'cargo' ? T.cargoHere : i.sub, n && n.d != null ? metres(n.d) + ' ' + wind(from, n.spot) : ''].filter(Boolean).join(' · ') }),
+    ...(i.task && i.task.money + i.task.xp ? [el('p', { className: 'pay', textContent: `${T.money(num(i.task.money))}, ${num(i.task.xp)} XP` })] : []), lines);
 }
 
 /* ---- twice the detail when close ---- */
@@ -394,6 +535,14 @@ function placeTiles() {
 }
 
 /* ---- players, smoothly ---- */
+// Yellow is you; the others get their colours in the order they are first seen, and keep them. A game holds four players.
+const MATES = ['#5cc3f2', '#ff8fb1', '#a5e65a'], given = new Map();
+function colorOf(name, isMe) {
+  if (isMe) return '#f2c230';
+  if (!given.has(name)) given.set(name, MATES[given.size % MATES.length]);
+  return given.get(name);
+}
+const color = p => colorOf(p.name, p.me);
 function frame(t) {
   requestAnimationFrame(frame);
   const box = $('people-marks'), here = live ? live.players.filter(p => p.x != null && p.level === level) : [];
@@ -405,7 +554,7 @@ function frame(t) {
     if (!s.e) {
       const g = document.createElementNS(SVG, 'svg'), d = document.createElementNS(SVG, 'path');
       g.setAttribute('viewBox', '0 0 24 24'); d.setAttribute('d', 'M12 2.500l6.500 18L12 16.500 5.500 20.500z'); g.append(d);
-      s.g = g; s.e = el('div', { className: 'p' }, g, el('b', { textContent: p.name })); s.e.style.setProperty('--c', p.me ? 'var(--me)' : 'var(--mate)'); box.append(s.e);
+      s.g = g; s.e = el('div', { className: 'p' }, g, el('b', { textContent: p.name })); s.e.style.setProperty('--c', color(p)); box.append(s.e);
     }
     const [x, y] = toScreen(s.x, s.z);
     s.e.hidden = false; s.e.style.transform = `translate(${x}px, ${y}px)`; s.g.style.transform = `rotate(${s.turn}deg)`;
@@ -416,7 +565,7 @@ function frame(t) {
   drawTrail();
 }
 // How much of the way taken is shown: the last 2 km, all of it, or nothing. The choice is remembered.
-const WAY = 2000, WAYS = { short: 'Megtett út: 2 km', all: 'Megtett út: teljes', off: 'Megtett út: ki' };
+const WAY = 2000, WAYS = T.ways;
 let wayMode = 'short';
 try { if (WAYS[localStorage.way]) wayMode = localStorage.way; } catch (e) { }
 function drawWay(g, path, from, to, tail, color, alpha) {
@@ -441,7 +590,7 @@ function drawTrail() {
   if (wayMode !== 'off') for (const t of trails.values()) {
     if (t.level !== level) continue;
     const p = live && live.players.find(x => x.name === t.name), s = p && p.level === level && shown.get(t.name);
-    const color = p && p.me ? '#f2c230' : '#5cc3f2', all = t.path, e = all[all.length - 1], tail = s && e && Math.hypot(s.x - e[0], s.z - e[1]) < 80 ? [s.x, s.z] : null;
+    const color = colorOf(t.name, p && p.me), all = t.path, e = all[all.length - 1], tail = s && e && Math.hypot(s.x - e[0], s.z - e[1]) < 80 ? [s.x, s.z] : null;
     if (wayMode === 'all') { drawWay(g, all, 0, all.length - 1, tail, color, 1); continue; }
     // The last 2 km in four pieces, each older one paler.
     let to = all.length - 1, length = 0;
@@ -508,12 +657,12 @@ async function askLive() {
     if (!picked && m && m.level !== level) setLevel(m.level);
     note(live.error);
     if (live.version !== (progress && progress.version)) askProgress();
-  } catch (e) { if (++failed > 3) note('A térképprogram leállt. Indítsd el újra, és ez az oldal magától folytatja.'); }
+  } catch (e) { if (++failed > 3) note(T.stopped); }
   setTimeout(askLive, document.hidden ? 1500 : 250);
 }
-const HU = [[/not running/, 'A SnowRunner nem fut. Indítsd el, és tölts be egy pályát.'], [/no map is loaded|No vehicles/, 'A játék fut, de nincs betöltött pálya. Tölts be egyet, és magától megjelenik.'],
-  [/Connecting/, 'Csatlakozás a játékhoz…'], [/No player entry/, 'A pálya be van töltve, de nem látom, melyik kocsiban ülsz. Ülj be egybe, vagy válassz pályát fent.'], [/refused read access/, 'A Windows nem engedi olvasni a játékot. Ha a játék rendszergazdaként fut, indítsd így a térképet is.']];
-function note(text) { const n = $('note'); n.hidden = !text; if (text) { const h = HU.find(x => x[0].test(text)); n.textContent = h ? h[1] : text; } }
+// The program's messages, told in the language of the page
+const NOTES = [[/not running/, T.notes.notRunning], [/no map is loaded|No vehicles/, T.notes.noLevel], [/Connecting/, T.connecting], [/No player entry/, T.notes.noPlayer], [/refused read access/, T.notes.refused]];
+function note(text) { const n = $('note'); n.hidden = !text; if (text) { const h = NOTES.find(x => x[0].test(text)); n.textContent = h ? h[1] : text; } }
 let asking = false;
 async function askProgress() {
   if (!level || asking) return;
@@ -523,7 +672,7 @@ async function askProgress() {
     if (!p.waiting && l === level) {
       progress = p; build(); drawCard(); drawList();
       const s = Object.values(p.tasks);
-      $('foot').textContent = `${world ? world.name : ''}: ${s.filter(x => x.state === 'finished').length}/${s.length} küldetés kész` + (p.towers ? `, ${Object.values(p.towers).filter(Boolean).length}/${Object.keys(p.towers).length} kilátó` : '') + (p.age > 90 ? `. ${Math.round(p.age / 60)} perce frissült.` : '');
+      $('foot').textContent = T.foot(world ? world.name : '', s.filter(x => x.state === 'finished').length, s.length) + (p.towers ? T.footTowers(Object.values(p.towers).filter(Boolean).length, Object.keys(p.towers).length) : '') + (p.age > 90 ? T.footAge(Math.round(p.age / 60)) : '');
     }
   } catch (e) { } finally { asking = false; }
 }
@@ -533,12 +682,12 @@ async function setLevel(l) {
   let w;
   for (;;) { try { w = await get('/api/map?level=' + l); if (!w.waiting) break; } catch (e) { } if (level !== l) return; await new Promise(r => setTimeout(r, 700)); }
   if (level !== l) return;
-  world = w; toGarage(); document.title = w.name + ' – SnowRunner élő térkép';
+  world = w; toGarage(); document.title = w.name + ' – ' + T.title;
   const pic = $('pic');
   pic.onload = () => { if (level === l) { pic.hidden = false; if (!origin()) { view.x = view.z = 0; view.s = Math.min(size().w, size().h) / (pic.naturalHeight / w.pixelsPerMetre); } place(); } };
-  pic.onerror = () => { if (level === l) note('Ehhez a pályához nem találtam térképképet, de a helyszínek így is látszanak.'); };
+  pic.onerror = () => { if (level === l) note(T.noPicture); };
   pic.src = '/picture?level=' + l + '&v=' + w.picture;
-  $('foot').textContent = 'A térkép rajzolása, első alkalommal néhány másodperc…';
+  $('foot').textContent = T.drawing;
   view.s = 1.2; build(); drawList(); askProgress();
 }
 async function levels() {
