@@ -218,6 +218,7 @@ sealed class GameData
 sealed class Vehicle
 {
     public ulong Addr, Class;
+    public uint Uses;                     // how many places in the game point to it
     public string Type, Guid;
     public float X, Y, Z;                 // x grows to the east, z to the north, y is the height; metres
 }
@@ -253,17 +254,22 @@ sealed class LiveReader
     readonly Scanner mem;
     readonly Names names;
 
-    public LiveReader(Scanner mem, Names names) { this.mem = mem; this.names = names; }
+    readonly Func<List<Vehicle>, string> whichLevel;
+
+    public LiveReader(Scanner mem, Names names, Func<List<Vehicle>, string> whichLevel) { this.mem = mem; this.names = names; this.whichLevel = whichLevel; }
 
     // Megabytes of the game's memory where something useful was found, to look there first.
     HashSet<ulong> warm = new HashSet<ulong>();
 
     // The quick search reads a few dozen MB, the full one a few thousand.
-    public List<Hit> Search(bool full)
+    // A deep one also reads what Windows has moved out of RAM. That can make the game stutter, so it is only
+    // for the start and for a new map; what lies there is not in use and does not change.
+    public List<Hit> Search(bool full, bool deep)
     {
-        if (!full && warm.Count > 0) return mem.FindObjects(false, warm);
-        var found = mem.FindObjects(true, null);
-        if (!found.Any(h => h.Kind == 'M')) found = mem.FindObjects(false, null);      // another layout than usual
+        if (!full && warm.Count > 0) return mem.FindObjects(false, warm, null);
+        if (!deep) return mem.FindObjects(true, null, new HashSet<ulong>(warm));
+        var found = mem.FindObjects(true, null, null);
+        if (!found.Any(h => h.Kind == 'M')) found = mem.FindObjects(false, null, null);      // another layout than usual
         warm = new HashSet<ulong>();
         return found;
     }
@@ -397,11 +403,12 @@ sealed class LiveReader
             if (o == null) continue;
             if (h.Kind == 'V')
             {
-                var v = new Vehicle { Addr = h.Addr, Class = o[3], Type = ReadString(o[0x150 / 8]) };
-                if (v.Type == null || !Regex.IsMatch(v.Type, "^[a-z0-9_]{3,80}$")) continue;
+                var v = new Vehicle { Addr = h.Addr, Class = o[3], Uses = (uint)o[0], Type = ReadString(o[0x150 / 8]) };
+                if (v.Type == null || v.Type.StartsWith("level_") || !Regex.IsMatch(v.Type, "^[a-z0-9_]{3,80}$")) continue;
                 var id = mem.Words((o[0x1C0 / 8] & Low) + 0xF0, 1);
                 v.Guid = id == null ? null : ReadString(id[0]);
-                if (IsGuid(v.Guid) && Update(v)) all.Add(v);
+                if (!IsGuid(v.Guid)) v.Guid = null;
+                if (Update(v) && (v.X != 0 || v.Z != 0)) all.Add(v);
             }
             else
             {
@@ -409,14 +416,35 @@ sealed class LiveReader
                 if (IsGuid(p.Guid) && p.Level != null && p.Level.StartsWith("level_") && (ReadString(o[12]) ?? "").StartsWith("hash:")) { players.Add(p); Remember(h.Addr); }
             }
         }
-        // Look-alikes of another class would be a coincidence; the real ones all share one.
+        // Alone, the game gives the vehicles no ids and makes no player entries.
+        bool alone = players.Count == 0 && all.All(v => v.Guid == null);
+        if (!alone) all.RemoveAll(v => v.Guid == null);
+        foreach (var v in all) if (v.Guid == null) v.Guid = "@" + v.Addr.ToString("X");
+        // The real ones all share one class. There are look-alikes: the entries of the levels, all at 0, 0.
         var best = all.GroupBy(v => v.Class).OrderByDescending(g => g.Count()).FirstOrDefault();
         if (best != null) vehicles.AddRange(best.GroupBy(v => v.Guid).Select(g => g.First()));
         foreach (var v in vehicles) Remember(v.Addr);
+        if (alone) AddDriver(vehicles, players);
         foreach (var p in players) p.In = vehicles.FirstOrDefault(v => v.Guid == p.Guid);
         var known = players.GroupBy(p => p.Name).Select(g => g.OrderByDescending(p => p.In != null).First()).ToList();   // old copies linger
         players.Clear();
         players.AddRange(known);
+    }
+
+    string aloneLevel;
+    HashSet<ulong> aloneCars = new HashSet<ulong>();
+
+    // The vehicle being driven is used in many more places of the game than the parked ones (51 against 13 or less).
+    void AddDriver(List<Vehicle> vehicles, List<Player> players)
+    {
+        if (vehicles.Count == 0) { aloneCars.Clear(); return; }
+        if (!vehicles.Any(v => aloneCars.Contains(v.Addr))) aloneLevel = whichLevel(vehicles);       // another map was loaded
+        aloneCars = new HashSet<ulong>(vehicles.Select(v => v.Addr));
+        if (aloneLevel == null) return;
+        var order = vehicles.OrderByDescending(v => v.Uses).ToList();
+        if (order[0].Uses < (order.Count > 1 ? Math.Max(25, order[1].Uses * 3 / 2) : 25)) return;    // nobody is driving
+        string me = Tracker.Me();
+        players.Add(new Player { Name = string.IsNullOrEmpty(me) ? "Player" : me, Level = aloneLevel, Type = order[0].Type, Host = true, Guid = order[0].Guid });
     }
 
     /* ---- the route the player on this PC has drawn on the game's map ---- */
@@ -576,7 +604,7 @@ sealed class Tracker
     {
         return WithGame(r =>
         {
-            var live = r.Read(r.Search(true), savesDir);
+            var live = r.Read(r.Search(true, true), savesDir);
             if (!live.FinishedFound && !live.ActiveFound && !live.TowersFound)
                 throw new Exception("The game is running, but no progress was found in its memory. Load a map; if one is loaded, a game update may have changed the layout.");
             return live;
@@ -598,7 +626,7 @@ sealed class Tracker
         if (h == IntPtr.Zero) throw new Exception("Windows refused read access to the game (error " + Marshal.GetLastWin32Error() + ").");
         try
         {
-            return work(new LiveReader(new Scanner(h, threads, names), names));
+            return work(new LiveReader(new Scanner(h, threads, names), names, v => MapFiles.WhichLevel(MapFiles.Folder(exe), v)));
         }
         finally { Native.CloseHandle(h); }
     }
@@ -625,7 +653,7 @@ sealed class Tracker
 
     static void Find(LiveReader r, List<Vehicle> vehicles, List<Player> players)
     {
-        r.FindVehicles(r.Search(true), vehicles, players);
+        r.FindVehicles(r.Search(true, true), vehicles, players);
         if (vehicles.Count == 0) throw new Exception("No vehicles found in the game's memory. Load a map; if one is loaded, a game update may have changed the layout.");
     }
 
@@ -677,7 +705,7 @@ sealed class Tracker
                 if (lost && scan.Elapsed.TotalSeconds > 3 || scan.Elapsed.TotalSeconds > 30)
                 {
                     vehicles.Clear(); players.Clear();
-                    r.FindVehicles(r.Search(lost), vehicles, players);
+                    r.FindVehicles(r.Search(lost, false), vehicles, players);
                     scan.Restart();
                 }
                 output.WriteLine(all.Elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s  " + string.Join("  |  ",

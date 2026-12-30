@@ -35,7 +35,7 @@ using System.Threading;
 [assembly: System.Reflection.AssemblyVersion(About.Version)]
 
 // The only place where the version is written. Raise it together with CHANGELOG.md.
-static class About { public const string Version = "1.0.1"; }
+static class About { public const string Version = "1.1.0"; }
 
 static class Native
 {
@@ -60,6 +60,8 @@ static class Native
     public static extern unsafe bool ReadProcessMemory(IntPtr h, ulong addr, byte* buf, UIntPtr size, out UIntPtr read);
     [DllImport("kernel32.dll")]
     public static extern UIntPtr VirtualQueryEx(IntPtr h, ulong addr, out MBI mbi, UIntPtr len);
+    [DllImport("psapi.dll", SetLastError = true)]
+    public static extern unsafe bool QueryWorkingSetEx(IntPtr h, ulong* pages, uint size);      // pairs: address, flags (bit 0 = in RAM)
 }
 
 // Kind 'S' = the ID text itself, 'P' = a pointer to it, 'B' = a pointer to the table node of a tower,
@@ -159,7 +161,11 @@ sealed unsafe class Scanner
 
     delegate void Visit(byte* core, int size, ulong addr, byte* lo, byte* hi, List<Hit> output);
 
-    List<Hit> Run(IEnumerable<Piece> work, Visit visit)
+    List<Hit> Run(IEnumerable<Piece> work, Visit visit) { return Run(work, visit, null); }
+
+    // "always": when given, pages that Windows has compressed or moved to the disk are left alone, except in
+    // these megabytes. Reading them would bring them back into RAM at the cost of the running game.
+    List<Hit> Run(IEnumerable<Piece> work, Visit visit, HashSet<ulong> always)
     {
         var queue = new Queue<Piece>(work);
         var all = new List<Hit>();
@@ -180,7 +186,8 @@ sealed unsafe class Scanner
                         lock (queue) { if (queue.Count == 0 || error != null) break; p = queue.Dequeue(); }
                         ulong from = Math.Max(p.RegionStart, p.Start - Pad);
                         ulong to = Math.Min(p.RegionEnd, p.Start + (ulong)p.Size + Pad);
-                        ReadBlock(from, buf, (int)(to - from));
+                        if (always == null) ReadBlock(from, buf, (int)(to - from));
+                        else if (!ReadPresent(from, buf, (int)(to - from), always)) continue;
                         visit(buf + (p.Start - from), p.Size, p.Start, buf, buf + (to - from), local);
                     }
                     lock (all) all.AddRange(local);
@@ -219,6 +226,31 @@ sealed unsafe class Scanner
             o += n;
         }
     }
+
+    // Reads only the pages that are in RAM and leaves zeros for the others; false if there is nothing at all.
+    bool ReadPresent(ulong addr, byte* buf, int size, HashSet<ulong> always)
+    {
+        ulong first = addr >> 12;
+        int n = (int)((addr + (ulong)size - 1 >> 12) - first) + 1;
+        var pages = new ulong[2 * n];
+        for (int i = 0; i < n; i++) pages[2 * i] = first + (ulong)i << 12;
+        fixed (ulong* p = pages)
+            if (!Native.QueryWorkingSetEx(handle, p, (uint)(16 * n))) { ReadBlock(addr, buf, size); return true; }
+        bool any = false;
+        for (int i = 0; i < n; )
+        {
+            bool read = Present(pages, i, always);
+            int j = i + 1;
+            while (j < n && Present(pages, j, always) == read) j++;
+            ulong lo = Math.Max(addr, first + (ulong)i << 12), hi = Math.Min(addr + (ulong)size, first + (ulong)j << 12);
+            if (read) { ReadBlock(lo, buf + (lo - addr), (int)(hi - lo)); any = true; }
+            else for (byte* q = buf + (lo - addr), e = buf + (hi - addr); q < e; q++) *q = 0;
+            i = j;
+        }
+        return any;
+    }
+
+    static bool Present(ulong[] pages, int i, HashSet<ulong> always) { return (pages[2 * i + 1] & 1) != 0 || always.Contains(pages[2 * i] >> 20); }
 
     static byte[] Context(byte* at, byte* lo, byte* hi)
     {
@@ -333,7 +365,7 @@ sealed unsafe class Scanner
     // The game keeps all of these in many small blocks of memory; textures and models are in big ones.
     public const int Small = 1 << 20;
 
-    public List<Hit> FindObjects(bool smallOnly, HashSet<ulong> megabytes)
+    public List<Hit> FindObjects(bool smallOnly, HashSet<ulong> megabytes, HashSet<ulong> always)
     {
         var work = Pieces().Where(p => p.Private && (!smallOnly || p.RegionEnd - p.RegionStart <= Small));
         if (megabytes != null)                            // only the megabytes where something was found before
@@ -359,7 +391,7 @@ sealed unsafe class Scanner
                     && q[6] >> 48 == 0x10 && q[8] >> 48 == 2 && q[10] >> 48 == 0x10)
                     output.Add(new Hit { Addr = addr + (ulong)i - 0x30, Kind = 'U' });
             }
-        });
+        }, always);
     }
 
     // Name -> raw value. Stops at once if the first name is not wanted; null if anything looks wrong.

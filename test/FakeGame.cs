@@ -74,14 +74,16 @@ static class FakeGame
     static IntPtr Real(float f) { return (IntPtr)(long)(uint)BitConverter.ToInt32(BitConverter.GetBytes(f), 0); }
 
     // A vehicle: type name at 0x150, position part at 0x1A8 (x, y, z at 0x38 in it), saved state at 0x1C0 (id at 0xF0).
-    static IntPtr Car(string type, string guid, float x, float z)
+    static IntPtr Car(string type, string guid, float x, float z) { return Car(type, guid, x, z, 12, 1); }
+
+    static IntPtr Car(string type, string guid, float x, float z, float y, int uses)
     {
         IntPtr car = Marshal.AllocHGlobal(1024), part = Block(), state = Block();
         for (int i = 0; i < 1024; i++) Marshal.WriteByte(car, i, 0);
-        Marshal.WriteInt64(part, 0x38, Real(x).ToInt64() | Real(12).ToInt64() << 32);
+        Marshal.WriteInt64(part, 0x38, Real(x).ToInt64() | Real(y).ToInt64() << 32);
         Marshal.WriteInt64(part, 0x40, Real(z).ToInt64());
-        Marshal.WriteIntPtr(state, 0xF0, Str(guid));
-        Marshal.WriteInt32(car, 0, 1);
+        if (guid != null) Marshal.WriteIntPtr(state, 0xF0, Str(guid));
+        Marshal.WriteInt32(car, 0, uses);
         Marshal.WriteIntPtr(car, 0x18, carClass);
         Marshal.WriteIntPtr(car, 0x150, Str(type));
         Marshal.WriteIntPtr(car, 0x1A8, Tagged(0x20, part));
@@ -171,6 +173,13 @@ static class FakeGame
                 IntPtr buckets = Block(0, 0, 0, 0, chain);
                 Marshal.WriteInt32(p, 0x10, 5); Marshal.WriteIntPtr(p, 0x18, buckets);
                 Marshal.WriteInt32(p, 0x20, 17); Marshal.WriteInt32(p, 0x24, 17); Marshal.WriteInt32(p, 0x28, 16);
+            }
+            if (line == "alone")                                  // single player: no ids, no player entry; heights follow level_us_08_01
+            {
+                carClass = (IntPtr)0x10000002000;                 // entries of the levels, built like vehicles
+                for (int i = 0; i < 9; i++) Car("level_us_0" + i + "_01", null, 0, 0, 0, 12);
+                carClass = (IntPtr)0x10000001000;
+                for (int i = 0; i < 7; i++) { float x = i * 6 - 20, z = i * i % 7 * 6 - 15; Car(i == 3 ? "test_scout" : "test_truck", null, x, z, 10 + (x + 25) * 0.4f + (z + 25) * 0.14f, i == 3 ? 51 : 12); }
             }
             if (line == "leave") Marshal.WriteInt64((IntPtr)(anna.ToInt64() & 0xFFFFFFFFFFFF), 0x30, 0);       // into the garage: the entry goes
             if (line == "clear") Marshal.WriteInt64((IntPtr)(route.ToInt64() & 0xFFFFFFFFFFFF), 0x48, 0);      // the route is removed

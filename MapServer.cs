@@ -28,6 +28,72 @@ static class MapFiles
 
     public static string Folder(string exe) { return Path.GetDirectoryName(Names.PakPath(exe)); }
 
+    // Alone, the game does not say which map is loaded. The vehicles do: only on the right one
+    // do their heights follow the ground. Tried live: 0.1 m off on the right map, 6.7 m on the next best.
+    public static string WhichLevel(string folder, List<Vehicle> vehicles)
+    {
+        if (vehicles.Count < 5) return null;
+        var fits = new List<KeyValuePair<double, string>>();
+        foreach (string pak in Directory.GetFiles(folder, "level_*.pak", SearchOption.AllDirectories))
+        {
+            string level = Path.GetFileNameWithoutExtension(pak);
+            try { double off = Misfit(pak, level, vehicles); if (off < 1000) fits.Add(new KeyValuePair<double, string>(off, level)); }
+            catch (IOException) { }
+            catch (InvalidDataException) { }
+        }
+        fits.Sort((a, b) => a.Key.CompareTo(b.Key));
+        return fits.Count > 0 && fits[0].Key < 2 && (fits.Count == 1 || fits[1].Key > fits[0].Key * 2) ? fits[0].Value : null;
+    }
+
+    // How far the vehicles are from the ground, in metres. The scale of the stored heights is not known,
+    // so a straight line is laid through them. Reads along the file and keeps only the points it needs.
+    static double Misfit(string pak, string level, List<Vehicle> vehicles)
+    {
+        using (var z = new ZipArchive(new FileStream(pak, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+        {
+            var entry = z.Entries.FirstOrDefault(e => e.FullName.Replace((char)92, '/').EndsWith(level + "_height_map.pct"));
+            if (entry == null) return double.MaxValue;
+            using (var s = entry.Open())
+            {
+                var part = new byte[1 << 16];
+                int have = 0, n;
+                while (have < 82 && (n = s.Read(part, have, 82 - have)) > 0) have += n;
+                int w = BitConverter.ToInt32(part, 16), h = BitConverter.ToInt32(part, 20);
+                var spots = new List<KeyValuePair<long, double>>();
+                foreach (var v in vehicles)
+                {
+                    int x = (int)Math.Round((v.X + (w - 1) / 4.0) * PixelsPerMetre), y = (int)Math.Round((v.Z + (h - 1) / 4.0) * PixelsPerMetre);
+                    if (x < 0 || y < 0 || x >= w || y >= h) return double.MaxValue;             // outside this map
+                    spots.Add(new KeyValuePair<long, double>(82 + ((long)y * w + x) * 2, v.Y));
+                }
+                spots.Sort((a, b) => a.Key.CompareTo(b.Key));
+                var stored = new List<double>();
+                long at = 82;                                                                   // position of the start of "part"
+                have = 0;
+                foreach (var p in spots)
+                {
+                    while (p.Key + 1 >= at + have)
+                    {
+                        byte keep = have > 0 ? part[have - 1] : (byte)0;                         // a value can lie across two parts
+                        int kept = have > 0 ? 1 : 0;
+                        at += have - kept;
+                        part[0] = keep;
+                        n = s.Read(part, kept, part.Length - kept);
+                        if (n <= 0) return double.MaxValue;
+                        have = kept + n;
+                    }
+                    stored.Add(part[p.Key - at] | part[p.Key - at + 1] << 8);
+                }
+                double mx = stored.Average(), my = spots.Average(p => p.Value), xx = 0, xy = 0;
+                for (int i = 0; i < stored.Count; i++) { xx += (stored[i] - mx) * (stored[i] - mx); xy += (stored[i] - mx) * (spots[i].Value - my); }
+                double slope = xx == 0 ? 0 : xy / xx;
+                if (slope <= 0) return double.MaxValue;
+                var off = spots.Select((p, i) => Math.Abs(my + slope * (stored[i] - mx) - p.Value)).OrderBy(d => d).ToList();
+                return off[off.Count * 3 / 4];                                                  // a truck on a bridge or a trailer may stick out
+            }
+        }
+    }
+
     static byte[] ReadEntry(string pak, Func<string, bool> wanted)
     {
         using (var z = new ZipArchive(new FileStream(pak, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
@@ -253,8 +319,8 @@ sealed class LiveFeed
         // places where things were before; a full search is for the start, for changes, and now and then.
         var find = new Thread(() =>
         {
-            DateTime full = DateTime.MinValue, read = DateTime.MinValue;
-            string levels = "";
+            DateTime full = DateTime.MinValue, read = DateTime.MinValue, deepAt = DateTime.MinValue;
+            string levels = "", deepFor = null;                // the map that was searched thoroughly
             while (!stop)
             {
                 search.WaitOne(Looking ? 5000 : 20000);
@@ -268,15 +334,26 @@ sealed class LiveFeed
                     bool all = DateTime.UtcNow - full > TimeSpan.FromSeconds(!looking ? 300 : inGarage ? 15 : 90);          // coming back makes a new entry, anywhere
                     var v = new List<Vehicle>();
                     var p = new List<Player>();
-                    var found = r.Search(all);
+                    var found = r.Search(all, false);
                     r.FindVehicles(found, v, p);
                     string where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
-                    if (!all && (v.Count < before || v.Count == 0 || where != levels || p.Any(x => x.In == null)) && DateTime.UtcNow - full > TimeSpan.FromSeconds(6))
+                    if (!all && (v.Count < before || v.Count == 0 || where != levels || p.Any(x => x.In == null)) && DateTime.UtcNow - full > TimeSpan.FromSeconds(v.Count == 0 ? 15 : 6))
                     {
                         all = true; v.Clear(); p.Clear();
-                        found = r.Search(true);
+                        found = r.Search(true, false);
                         r.FindVehicles(found, v, p);
                         where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
+                    }
+                    string map = string.Join(",", p.Select(x => x.Level).Distinct().OrderBy(x => x).ToArray());
+                    bool deep = v.Count > 0 && map != deepFor && map != "" || v.Count == 0 && DateTime.UtcNow - deepAt > TimeSpan.FromMinutes(2);
+                    if (deep)
+                    {
+                        all = true; v.Clear(); p.Clear();
+                        found = r.Search(true, true);
+                        r.FindVehicles(found, v, p);
+                        where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
+                        if (v.Count > 0 && map != "") deepFor = map;
+                        deepAt = DateTime.UtcNow;
                     }
                     if (all) full = DateTime.UtcNow;
                     r.FindRoutes(found);
@@ -300,8 +377,7 @@ sealed class LiveFeed
                         lock (gate) old = progress;
                         bool good = s.FinishedFound && s.ActiveFound && s.TowersFound;
                         // A quick search that finds less than before missed something: keep the old state until the next full one.
-                        if (good || all && (s.FinishedFound || s.ActiveFound || s.TowersFound)) { lock (gate) { progress = s; progressAt = DateTime.UtcNow; version++; } }
-                        else if (old != null) full = DateTime.MinValue;
+                        if (good || deep || all && old == null && (s.FinishedFound || s.ActiveFound || s.TowersFound)) { lock (gate) { progress = s; progressAt = DateTime.UtcNow; version++; } }
                         read = DateTime.UtcNow;
                     }
                 }

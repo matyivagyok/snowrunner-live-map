@@ -2,6 +2,11 @@
 
 Versions follow [semantic versioning](https://semver.org): fixes raise the last number, new features the middle one.
 
+## 1.1.0 - 2026-12-30
+
+- Works in single player too: there the game names neither the player nor the map, so the map is told by the ground under the vehicles
+- Much lighter on the game: memory that Windows has compressed or moved to the disk is no longer read again and again
+
 ## 1.0.1 - 2026-12-30
 
 - You no longer vanish from the map in the garage: the page says so and shows you at the garage

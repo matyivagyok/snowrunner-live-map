@@ -105,6 +105,13 @@ $pct = New-Object byte[] 168
 [BitConverter]::GetBytes(4).CopyTo($pct, 16); [BitConverter]::GetBytes(8).CopyTo($pct, 20); [BitConverter]::GetBytes(52).CopyTo($pct, 44); [BitConverter]::GetBytes(7).CopyTo($pct, 48)
 [BitConverter]::GetBytes([uint16]0xF800).CopyTo($pct, 138); [BitConverter]::GetBytes([uint16]0x001F).CopyTo($pct, 154)
 Write-Pak 'shared_textures.pak' '[textures]/pct/level_us_01_02_map.pct' $pct
+# Two levels with ground of their own, to tell by the vehicles which one is loaded
+foreach ($n in 1, 2) {
+    $ground = New-Object byte[] (82 + 101 * 101 * 2)
+    [BitConverter]::GetBytes(101).CopyTo($ground, 16); [BitConverter]::GetBytes(101).CopyTo($ground, 20)
+    for ($j = 0; $j -lt 101; $j++) { for ($i = 0; $i -lt 101; $i++) { $v = if ($n -eq 1) { 1000 + 20 * $i + 7 * $j } else { 1000 + ($i * $i + 31 * $j) % 997 }; $o = 82 + ($j * 101 + $i) * 2; $ground[$o] = $v -band 255; $ground[$o + 1] = $v -shr 8 } }
+    Write-Pak "level_us_08_0$n.pak" "[pct]/level_us_08_0${n}_height_map.pct" $ground
+}
 $fake = "$dir\Sources\Bin\FakeGame.exe"
 & $csc /nologo /optimize+ /platform:x64 "/out:$fake" (Join-Path $PSScriptRoot 'test\FakeGame.cs')
 if ($LASTEXITCODE) { throw 'FakeGame build failed' }
@@ -169,6 +176,8 @@ try {
         $lan = [Net.Dns]::GetHostAddresses([Net.Dns]::GetHostName()) | Where-Object AddressFamily -eq 'InterNetwork' | Select-Object -First 1
         if ($lan) { try { $wr = [Net.HttpWebRequest]::Create("http://${lan}:8799/api/live"); $wr.Host = 'localhost:8799'; $wr.Timeout = 5000; $wr.GetResponse().Dispose() } catch { $refused++ } } else { $refused++ }
     } finally { if (-not $web.HasExited) { $web.Kill(); $web.WaitForExit() } }
+    $q = [Diagnostics.Process]::Start($psi); [void]$q.StandardOutput.ReadLine()
+    try { $q.StandardInput.WriteLine('alone'); [void]$q.StandardOutput.ReadLine(); $w3 = (& $out where --pid $q.Id --data $dir --name Anna) -join "`n" } finally { $q.Kill(); $q.WaitForExit() }
     Send-Line 'delivered'
     $m2 = @(Ask-Mcp (New-Call 8 'progress' @{ place = 'Michigan' })); $news = $m2[0].result.content[0].text -replace "`r", ''
     $live; $list; $news; $w1
@@ -211,6 +220,7 @@ try {
         'connector: news since last time'  = $news -match 'cargo: Consumables 2/3 for Hungry Workers' -and $news -notmatch 'finished:'
         'where: players in their own car'  = $w1 -match 'Player Anna, Smithville Dam, test_scout: x 100, z 200, height 12, standing' -and $w1 -match 'Player Bela, host, Smithville Dam, test_truck: x 130, z 200'
         'where: equal car is not mixed up' = $w1 -match 'on the map: 1, nearest first\n  test_scout \[test_scout\]: x 100, z 300, 100 m north'
+        'where: alone, without any ids'    = $w3 -match 'You \(Anna\), host, [^,]*08_01[^,]*, test_scout: x -2, z -3' -and $w3 -match 'on the map: 6'
         'follow: movement is seen'         = $w2 -match 'Anna 100\.0, 250\.0' -and $w2 -match 'Bela 130\.0, 200\.0'
         'map: players and vehicles'        = $lv.players.Count -eq 2 -and $lv.vehicles.Count -eq 1 -and $lv.vehicles[0].z -eq 300
         'map: planned route in metres'     = ($lv.routes.level_us_01_02 | ForEach-Object { $_ -join ',' }) -join ' ' -eq '300,-150 375,150'
