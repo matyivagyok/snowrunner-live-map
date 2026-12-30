@@ -179,6 +179,7 @@ try {
     Save-Snap e1 | Out-Null; $again = [IO.File]::ReadAllLines("$dir\names.cache")
     [IO.File]::WriteAllLines("$dir\names.cache", $cached[0..($cached.Count - 2)])
     Save-Snap e2 | Out-Null; $again2 = [IO.File]::ReadAllLines("$dir\names.cache")
+    $version = & $out version
     $r; $t1; $s2
     $checks = [ordered]@{
         'finished objective found by name' = $r -match '#1 RU_02_01_PROSPECTING_02_OBJ \(Georesearch\)'
@@ -220,6 +221,7 @@ try {
         'map: picture, north up'           = $north.B -gt 180 -and $north.R -lt 90 -and $south.R -gt 180 -and $south.B -lt 90
         'map: finer tile when close'       = $tileSize -eq '32x64'
         'map: page is served'              = $page -match '<title>SnowRunner'
+        'same version everywhere'          = $version -match '^\d+\.\d+\.\d+$' -and $page.Contains(">v$version<") -and $m[0].result.serverInfo.version -eq $version -and (Get-Item $out).VersionInfo.FileVersion -eq "$version.0" -and (Get-Content (Join-Path $PSScriptRoot 'CHANGELOG.md') -Raw) -match "(?m)^## $([regex]::Escape($version)) "
         'map: strange requests refused'    = $refused -eq 8
         'saved snapshot gives the same'    = $s3.Contains('CompleteSave plus 1') -and $s5.EndsWith($s3.Trim())
         'outdated name cache is rebuilt'   = ($again -join '|') -eq ($cached -join '|')

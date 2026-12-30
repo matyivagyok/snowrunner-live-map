@@ -9,6 +9,7 @@
 //   Probe diff  <a1> <a2> <b1> <b2>   two scans before, two after; only changes that
 //                               were stable before and are stable after are reported
 //   Probe                       opens the live map in the browser (see MapServer.cs)
+//   Probe version               prints the version
 //   Probe guided                walks through the four scans interactively
 //   Probe state [snapshot]      lists the watchtower states and finished tasks found in memory
 //                               and says which ones do not come from a save on this computer
@@ -26,6 +27,14 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+
+[assembly: System.Reflection.AssemblyTitle("SnowRunner live map")]
+[assembly: System.Reflection.AssemblyProduct("SnowRunner live map")]
+[assembly: System.Reflection.AssemblyCopyright("MIT License, matyivagyok")]
+[assembly: System.Reflection.AssemblyVersion(About.Version)]
+
+// The only place where the version is written. Raise it together with CHANGELOG.md.
+static class About { public const string Version = "1.0.0"; }
 
 static class Native
 {
@@ -1127,6 +1136,7 @@ static class Program
         }
         // A double click brings the map.
         string cmd = args.Count > 0 ? args[0] : "map";
+        if (cmd == "version" || cmd == "--version") { Console.WriteLine(About.Version); return 0; }
         if (dataDir == null) dataDir = Writable(AppDomain.CurrentDomain.BaseDirectory);
         try
         {

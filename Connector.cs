@@ -857,7 +857,7 @@ static class McpServer
                         reply["result"] = new Dictionary<string, object> {
                             { "protocolVersion", Arg(args, "protocolVersion") ?? "2025-06-18" },
                             { "capabilities", new Dictionary<string, object> { { "tools", new Dictionary<string, object>() } } },
-                            { "serverInfo", new Dictionary<string, object> { { "name", "snowrunner" }, { "version", "1.0" } } } };
+                            { "serverInfo", new Dictionary<string, object> { { "name", "snowrunner" }, { "version", About.Version } } } };
                         break;
                     case "ping": reply["result"] = new Dictionary<string, object>(); break;
                     case "tools/list": reply["result"] = new Dictionary<string, object> { { "tools", json.DeserializeObject(Tools) } }; break;

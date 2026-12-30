@@ -11,13 +11,18 @@ The page is in Hungarian; the command line tools print English.
 
 ## Use
 
-You need Windows 10 or 11 and the Steam version of the game. The C# compiler that comes with Windows is enough:
+You need Windows 10 or 11 and the Steam version of the game.
+
+**Ready-made:** download `SnowRunnerTerkep.zip` from the [latest release](https://github.com/matyivagyok/snowrunner-live-map/releases/latest),
+unpack it and double-click `SnowRunnerTerkep.exe`.
+
+**From the sources:** the C# compiler that comes with Windows is enough:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Then start `Probe.exe`. It opens <http://localhost:8765/>. Start the game and load a map; the page finds it by itself.
+Then start `Probe.exe` (the same program). It opens <http://localhost:8765/>. Start the game and load a map; the page finds it by itself.
 Keep the black window open, closing it stops the map.
 
 Map pictures are drawn from the game files you have installed. None of them are in this repository.
@@ -29,6 +34,7 @@ Map pictures are drawn from the game files you have installed. None of them are 
 | `Probe where` | players and vehicles with their coordinates |
 | `Probe tasks` | tasks and their state |
 | `Probe live` | progress of the running game |
+| `Probe version` | the version, also shown at the bottom of the page |
 | `Probe mcp` | MCP server over stdin/stdout, so that an AI assistant can read your progress |
 
 ## Tests
@@ -57,8 +63,15 @@ Map pictures are drawn from the game files you have installed. None of them are 
 
 Élő SnowRunner-térkép a böngészőben: hol vagytok, mi van a közelben, milyen küldetések, rakományok és fejlesztések
 vannak a pályán, és merre vezet a beállított útvonalad. Csak olvassa a játékot, semmit nem ír bele, és semmit nem küld
-az internetre. Futtasd a `build.ps1` fájlt, indítsd el a `Probe.exe` programot, aztán tölts be egy pályát a játékban.
+az internetre. Töltsd le a `SnowRunnerTerkep.zip` fájlt a [kiadások](https://github.com/matyivagyok/snowrunner-live-map/releases/latest)
+közül, csomagold ki, kattints duplán a `SnowRunnerTerkep.exe` fájlra, aztán tölts be egy pályát a játékban.
 
----
+## Versions
+
+See [CHANGELOG.md](CHANGELOG.md). The number itself is set in one place, `About.Version` in `Probe.cs`.
+
+## License
+
+[MIT](LICENSE). It covers the code here, not the game or anything drawn from its files.
 
 Unofficial fan project, not affiliated with or endorsed by Saber Interactive or Focus Entertainment.

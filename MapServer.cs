@@ -373,7 +373,7 @@ sealed class MapServer
         string url = "http://localhost:" + port + "/";
         try { Console.Title = "SnowRunner élő térkép"; } catch (IOException) { }
         Console.WriteLine();
-        Console.WriteLine("  SnowRunner élő térkép");
+        Console.WriteLine("  SnowRunner élő térkép " + About.Version);
         Console.WriteLine();
         Console.WriteLine("  A térkép itt van:  " + url);
         Console.WriteLine("  Indítsd el a játékot, és tölts be egy pályát. A térkép magától megtalálja.");
@@ -452,7 +452,7 @@ sealed class MapServer
             {
                 var m = new MemoryStream();
                 s.CopyTo(m);
-                Send(c, 200, "text/html; charset=utf-8", m.ToArray(), false);
+                Send(c, 200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(m.ToArray()).Replace("{{version}}", About.Version)), false);
             }
             return;
         }
