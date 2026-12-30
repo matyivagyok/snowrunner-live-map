@@ -43,7 +43,7 @@ Map pictures are drawn from the game files you have installed. None of them are 
 
 ## Limits
 
-- Tried on one PC, as a co-op guest. Hosting, single player and other PCs are not well tested.
+- Tried on one PC, as a co-op guest and in single player. Hosting and other PCs are not well tested.
 - A game update can change the memory layout and break it until the program is adapted.
 - Only your own planned route is shown, not your partner's.
 - The program is not signed, and it reads the memory of another program, so Windows or an antivirus may warn about it.
