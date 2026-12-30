@@ -93,9 +93,11 @@ static class FakeGame
 
     static IntPtr carClass = (IntPtr)0x10000001000;
 
-    static IntPtr Driver(string name, string type, string guid, bool host)
+    static IntPtr Driver(string name, string type, string guid, bool host) { return Driver(name, type, guid, host, "level_us_01_02"); }
+
+    static IntPtr Driver(string name, string type, string guid, bool host, string level)
     {
-        return Obj(IntPtr.Zero, Str(name), Str("level_us_01_02"), Int(1), IntPtr.Zero, Int(24), Str(type), Str("hash:123"), Str(""), Bool(host), Bool(true), Str(guid), Str(""));
+        return Obj(IntPtr.Zero, Str(name), Str(level), Int(1), IntPtr.Zero, Int(24), Str(type), Str("hash:123"), Str(""), Bool(host), Bool(true), Str(guid), Str(""));
     }
 
     // A point of the route on the game's map; one unit is 150 m.
@@ -184,6 +186,12 @@ static class FakeGame
                     Driver(who[i], "test_scout", id, i == 1);
                 }
                 Car("test_truck", "{00000000-0000-0000-0000-000000000009}", 50, 50);
+            }
+            if (line == "apart")                                  // one partner on another map, with nothing of theirs here
+            {
+                Car("test_scout", "{00000000-0000-0000-0000-000000000001}", 10, 10);
+                Driver("Anna", "test_scout", "{00000000-0000-0000-0000-000000000001}", true);
+                Driver("Bela", "test_truck", "{00000000-0000-0000-0000-000000000002}", false, "level_us_01_01");
             }
             if (line == "alone")                                  // single player: no ids, no player entry; heights follow level_us_08_01
             {

@@ -1,4 +1,4 @@
-// SnowRunner read-only memory probe.
+// LiveRunner, a live map for SnowRunner. This file: the read-only memory probe it is built on.
 //
 // Question it answers: can the co-op objective state be found in the memory of
 // the local game? It never writes: the process handle is opened with
@@ -30,8 +30,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-[assembly: System.Reflection.AssemblyTitle("SnowRunner live map")]
-[assembly: System.Reflection.AssemblyProduct("SnowRunner live map")]
+[assembly: System.Reflection.AssemblyTitle("LiveRunner, a live map for SnowRunner")]
+[assembly: System.Reflection.AssemblyProduct("LiveRunner")]
 [assembly: System.Reflection.AssemblyCopyright("MIT License, matyivagyok")]
 [assembly: System.Reflection.AssemblyVersion(About.Version)]
 
@@ -1153,7 +1153,7 @@ static class Program
         }
         catch (Exception)
         {
-            string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnowRunnerTerkep");
+            string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiveRunner");
             Directory.CreateDirectory(own);
             return own;
         }

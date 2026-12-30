@@ -1,6 +1,6 @@
-# SnowRunner live map
+# LiveRunner
 
-A live map for SnowRunner (Steam, Windows) that runs in your browser on your own PC. It shows where you and
+An unofficial live map for SnowRunner (Steam, Windows) that runs in your browser on your own PC. It shows where you and
 your co-op partners are (up to four players), the parked trucks and trailers, tasks, cargo, upgrades and watchtowers, the route you
 planned on the game's map, and the way you have driven.
 
@@ -14,8 +14,8 @@ Names of places, tasks and trucks are the English ones from the game.
 
 You need Windows 10 or 11 and the Steam version of the game.
 
-**Ready-made:** download `SnowRunnerLiveMap.zip` from the [latest release](https://github.com/matyivagyok/snowrunner-live-map/releases/latest),
-unpack it and double-click `SnowRunnerLiveMap.exe`.
+**Ready-made:** download `LiveRunner.zip` from the [latest release](https://github.com/matyivagyok/snowrunner-live-map/releases/latest),
+unpack it and double-click `LiveRunner.exe`.
 
 **From the sources:** the C# compiler that comes with Windows is enough:
 
@@ -72,10 +72,10 @@ Map pictures are drawn from the game files you have installed. None of them are 
 
 ## Magyarul
 
-Élő SnowRunner-térkép a böngészőben: hol vagytok, mi van a közelben, milyen küldetések, rakományok és fejlesztések
+LiveRunner: élő SnowRunner-térkép a böngészőben: hol vagytok, mi van a közelben, milyen küldetések, rakományok és fejlesztések
 vannak a pályán, és merre vezet a beállított útvonalad. Csak olvassa a játékot, semmit nem ír bele, és semmit nem küld
-az internetre. Töltsd le a `SnowRunnerLiveMap.zip` fájlt a [kiadások](https://github.com/matyivagyok/snowrunner-live-map/releases/latest)
-közül, csomagold ki, kattints duplán a `SnowRunnerLiveMap.exe` fájlra, aztán tölts be egy pályát a játékban.
+az internetre. Töltsd le a `LiveRunner.zip` fájlt a [kiadások](https://github.com/matyivagyok/snowrunner-live-map/releases/latest)
+közül, csomagold ki, kattints duplán a `LiveRunner.exe` fájlra, aztán tölts be egy pályát a játékban.
 
 ## Versions
 

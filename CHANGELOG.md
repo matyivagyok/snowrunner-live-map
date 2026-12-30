@@ -4,8 +4,10 @@ Versions follow [semantic versioning](https://semver.org): fixes raise the last 
 
 ## 1.3.0 - 2026-12-30
 
+- The program has a name: LiveRunner
 - English and Hungarian page, chosen by the browser's language, with a switch at the bottom
 - Each of up to four players has a colour of their own
+- A partner on another map no longer makes it search the whole memory every few seconds
 - Starting it while an older version is running says so instead of opening the old map
 - Copies of the game from other shops: saves are looked for in Documents, and the Steam name is not used
 

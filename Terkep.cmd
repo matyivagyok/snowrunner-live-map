@@ -1,4 +1,4 @@
 @echo off
-title SnowRunner terkep
+title LiveRunner
 "%~dp0Probe.exe" map
 pause

@@ -310,6 +310,12 @@ sealed class LiveFeed
 
     public object Ways() { lock (ways) return ways.Values.Select(w => new Dictionary<string, object> { { "name", w.Name }, { "level", w.Level }, { "path", w.Path.ToArray() } }).ToArray(); }
 
+    // Changes when somebody comes, goes, changes maps, or when a truck appears or is lost. A partner on another
+    // map may have no truck here for as long as they stay there, which is no reason to search again and again.
+    static string Whereabouts(List<Player> p) { return string.Join(",", p.Select(x => x.Name + x.Level + (x.In == null ? "-" : "+")).OrderBy(x => x).ToArray()); }
+
+    public int Searches;                                  // full ones so far, for the self-test
+
     void Watch(LiveReader r)
     {
         bool stop = false;
@@ -336,26 +342,28 @@ sealed class LiveFeed
                     var p = new List<Player>();
                     var found = r.Search(all, false);
                     r.FindVehicles(found, v, p);
-                    string where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
-                    if (!all && (v.Count < before || v.Count == 0 || where != levels || p.Any(x => x.In == null)) && DateTime.UtcNow - full > TimeSpan.FromSeconds(v.Count == 0 ? 15 : 6))
+                    string where = Whereabouts(p);
+                    if (!all && (v.Count < before || v.Count == 0 || where != levels) && DateTime.UtcNow - full > TimeSpan.FromSeconds(v.Count == 0 ? 15 : 6))
                     {
                         all = true; v.Clear(); p.Clear();
                         found = r.Search(true, false);
                         r.FindVehicles(found, v, p);
-                        where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
+                        where = Whereabouts(p);
                     }
-                    string map = string.Join(",", p.Select(x => x.Level).Distinct().OrderBy(x => x).ToArray());
+                    string who = Tracker.Me();
+                    var self = p.FirstOrDefault(x => x.Name == who);          // where the others go does not matter
+                    string map = self != null ? self.Level : string.Join(",", p.Select(x => x.Level).Distinct().OrderBy(x => x).ToArray());
                     bool deep = v.Count > 0 && map != deepFor && map != "" || v.Count == 0 && DateTime.UtcNow - deepAt > TimeSpan.FromMinutes(2);
                     if (deep)
                     {
                         all = true; v.Clear(); p.Clear();
                         found = r.Search(true, true);
                         r.FindVehicles(found, v, p);
-                        where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
+                        where = Whereabouts(p);
                         if (v.Count > 0 && map != "") deepFor = map;
                         deepAt = DateTime.UtcNow;
                     }
-                    if (all) full = DateTime.UtcNow;
+                    if (all) { full = DateTime.UtcNow; Searches++; }
                     r.FindRoutes(found);
                     var ways = r.Routes();
                     bool fresh = where != levels;
@@ -420,7 +428,7 @@ sealed class LiveFeed
                 list.Insert(0, new Dictionary<string, object> { { "name", me }, { "me", true }, { "garage", true }, { "level", level }, { "map", data == null ? level : data.Map(level) }, { "vehicle", "" }, { "x", null }, { "z", null } });
             }
             return new Dictionary<string, object> {
-                { "error", error }, { "app", About.Version }, { "version", version }, { "routes", routes },
+                { "error", error }, { "app", About.Version }, { "searches", Searches }, { "version", version }, { "routes", routes },
                 { "players", list.ToArray() },
                 { "vehicles", vehicles.Where(v => players.All(p => p.In == null || p.In.Guid != v.Guid)).Select(v => new Dictionary<string, object> {
                     { "id", v.Guid }, { "type", v.Type }, { "name", data == null ? v.Type : data.Vehicle(v.Type) }, { "x", v.X }, { "z", v.Z } }).ToArray() } };
@@ -470,10 +478,10 @@ sealed class MapServer
         var server = new MapServer(tracker, dataDir);
         server.feed.Start();
         string url = "http://localhost:" + port + "/";
-        string title = Say("SnowRunner live map", "SnowRunner élő térkép");
+        string title = "LiveRunner";
         try { Console.Title = title; } catch (IOException) { }
         Console.WriteLine();
-        Console.WriteLine("  " + title + " " + About.Version);
+        Console.WriteLine("  " + title + " " + About.Version + Say(" - live map for SnowRunner", " - élő térkép a SnowRunnerhez"));
         Console.WriteLine();
         Console.WriteLine(Say("  The map is here:  ", "  A térkép itt van:  ") + url);
         Console.WriteLine(Say("  Start the game and load a map. The page finds it by itself.", "  Indítsd el a játékot, és tölts be egy pályát. A térkép magától megtalálja."));

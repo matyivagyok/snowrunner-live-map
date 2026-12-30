@@ -188,6 +188,13 @@ try {
         for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 250; try { $four = $wc4.DownloadString('http://localhost:8811/api/live') | ConvertFrom-Json; if ($four.players.Count -ge 4) { break } } catch { } }
         $again3 = (& $out map 8811 --no-open --lang en) -join "`n"; $again4 = (& $out map 8811 --no-open --lang hu) -join "`n"
     } finally { if ($web -and -not $web.HasExited) { $web.Kill(); $web.WaitForExit() }; $q.Kill(); $q.WaitForExit() }
+    # Two players on two maps, watched for longer than the shortest time between two full searches
+    $q = [Diagnostics.Process]::Start($psi); [void]$q.StandardOutput.ReadLine(); $web = $null
+    try {
+        $q.StandardInput.WriteLine('apart'); [void]$q.StandardOutput.ReadLine()
+        $web = Start-Process $out "map 8822 --no-open --name Anna --pid $($q.Id) --data `"$dir`"" -PassThru -WindowStyle Hidden
+        for ($i = 0; $i -lt 64; $i++) { Start-Sleep -Milliseconds 250; try { $apart = $wc4.DownloadString('http://localhost:8822/api/live') | ConvertFrom-Json } catch { } }
+    } finally { if ($web -and -not $web.HasExited) { $web.Kill(); $web.WaitForExit() }; $q.Kill(); $q.WaitForExit() }
     Send-Line 'delivered'
     $m2 = @(Ask-Mcp (New-Call 8 'progress' @{ place = 'Michigan' })); $news = $m2[0].result.content[0].text -replace "`r", ''
     $live; $list; $news; $w1
@@ -246,13 +253,15 @@ try {
         'map: live cargo'                  = $pg.tasks.US_01_02_FOOD_TSK.parts[0].done -eq 1 -and $pg.tasks.US_01_02_FOOD_TSK.parts[0].needed -eq 3
         'map: picture, north up'           = $north.B -gt 180 -and $north.R -lt 90 -and $south.R -gt 180 -and $south.B -lt 90
         'map: finer tile when close'       = $tileSize -eq '32x64'
-        'map: page is served'              = $page -match '<title>SnowRunner'
+        'map: page is served'              = $page -match '<title>LiveRunner'
         'map: four players at once'        = $four.players.Count -eq 4 -and @($four.players | Where-Object me).Count -eq 1 -and ($four.players | Where-Object me).name -eq 'Anna' -and @($four.players | Where-Object { $null -eq $_.x }).Count -eq 0 -and $four.vehicles.Count -eq 1 -and (@($four.players | ForEach-Object z | Sort-Object) -join ',') -eq '10,30,50,70'
-        'map: names in any alphabet'       = -not (Compare-Object $who @($four.players | ForEach-Object name))
+        'map: partner on another map'      = $apart.players.Count -eq 2 -and ($apart.players | Where-Object me).level -eq 'level_us_01_02' -and ($apart.players | Where-Object name -eq 'Bela').level -eq 'level_us_01_01' -and $null -eq ($apart.players | Where-Object name -eq 'Bela').x
+        'map: and no endless searching'    = $apart.searches -ge 1 -and $apart.searches -le 2
+        'map: names in any alphabet'        = -not (Compare-Object $who @($four.players | ForEach-Object name))
         'map: second start, two languages' = $again3 -match 'already running' -and $again4 -notmatch 'already running' -and $again4 -match '8811'
         'map: both languages are complete' = $words.en -gt 50 -and $words.same -and -not $words.stray
         'map: every id on the page is unique' = -not ([regex]::Matches($page, '\bid="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | Where-Object Count -gt 1)
-        'same version everywhere'          = $version -match '^\d+\.\d+\.\d+$' -and $page.Contains(">v$version<") -and $m[0].result.serverInfo.version -eq $version -and (Get-Item $out).VersionInfo.FileVersion -eq "$version.0" -and (Get-Content (Join-Path $PSScriptRoot 'CHANGELOG.md') -Raw) -match "(?m)^## $([regex]::Escape($version)) "
+        'same version everywhere'          = $version -match '^\d+\.\d+\.\d+$' -and $page.Contains(">LiveRunner v$version<") -and $m[0].result.serverInfo.version -eq $version -and (Get-Item $out).VersionInfo.FileVersion -eq "$version.0" -and (Get-Content (Join-Path $PSScriptRoot 'CHANGELOG.md') -Raw) -match "(?m)^## $([regex]::Escape($version)) "
         'map: strange requests refused'    = $refused -eq 8
         'saved snapshot gives the same'    = $s3.Contains('CompleteSave plus 1') -and $s5.EndsWith($s3.Trim())
         'outdated name cache is rebuilt'   = ($again -join '|') -eq ($cached -join '|')

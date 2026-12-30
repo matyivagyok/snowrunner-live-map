@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SnowRunner live map</title>
+<title>LiveRunner</title>
 <style>
 :root {
   --ground: #14181b; --panel: #1b2024; --raised: #262d32; --line: #353e45;
@@ -133,7 +133,7 @@ footer a { color: inherit; text-decoration: none; } footer a:hover { text-decora
   </div>
   <ul id="list"></ul>
   <section id="card" hidden aria-live="polite"></section>
-  <footer><span id="foot" data-t="loading"></span><span id="about"><button id="lang" type="button"></button><a href="https://github.com/matyivagyok/snowrunner-live-map/releases" target="_blank" rel="noreferrer" data-label="releases">v{{version}}</a></span></footer>
+  <footer><span id="foot" data-t="loading"></span><span id="about"><button id="lang" type="button"></button><a href="https://github.com/matyivagyok/snowrunner-live-map/releases" target="_blank" rel="noreferrer" data-label="releases">LiveRunner v{{version}}</a></span></footer>
 </aside>
 
 <script>
@@ -144,7 +144,7 @@ const LANGS = {
   en: {
     locale: 'en-GB',
     other: 'Magyar',
-    title: 'SnowRunner live map',
+    title: 'LiveRunner – live map for SnowRunner',
     map: 'Map',
     follow: 'Follow',
     zoomOut: 'Zoom out',
@@ -216,7 +216,7 @@ const LANGS = {
   hu: {
     locale: 'hu-HU',
     other: 'English',
-    title: 'SnowRunner élő térkép',
+    title: 'LiveRunner – élő térkép a SnowRunnerhez',
     map: 'Térkép',
     follow: 'Követés',
     zoomOut: 'Kicsinyítés',
@@ -682,7 +682,7 @@ async function setLevel(l) {
   let w;
   for (;;) { try { w = await get('/api/map?level=' + l); if (!w.waiting) break; } catch (e) { } if (level !== l) return; await new Promise(r => setTimeout(r, 700)); }
   if (level !== l) return;
-  world = w; toGarage(); document.title = w.name + ' – ' + T.title;
+  world = w; toGarage(); document.title = w.name + ' – LiveRunner';
   const pic = $('pic');
   pic.onload = () => { if (level === l) { pic.hidden = false; if (!origin()) { view.x = view.z = 0; view.s = Math.min(size().w, size().h) / (pic.naturalHeight / w.pixelsPerMetre); } place(); } };
   pic.onerror = () => { if (level === l) note(T.noPicture); };
