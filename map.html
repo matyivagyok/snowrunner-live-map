@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SnowRunner élő térkép</title>
+<style>
+:root {
+  --ground: #14181b; --panel: #1b2024; --raised: #262d32; --line: #353e45;
+  --ink: #eef1f2; --soft: #aab5bc; --me: #f2c230; --mate: #5cc3f2;
+  --task: #f2c230; --cargo: #e58a4b; --vehicle: #b9c6ce; --service: #7fce8d; --upgrade: #c79bf0; --tower: #8fb7ff;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-columns: minmax(0, 1fr) 23rem; background: var(--ground); color: var(--ink);
+  font: 0.9375rem/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; }
+::selection { background: var(--me); color: #14181b; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--me); outline-offset: 2px; }
+svg.i { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+[hidden] { display: none !important; }
+
+#map { position: relative; overflow: hidden; background: #0d1a24; touch-action: none; cursor: grab; }
+#map.drag { cursor: grabbing; }
+#pic { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; pointer-events: none; }
+#tiles { position: absolute; left: 0; top: 0; z-index: 0; isolation: isolate; }
+#tiles img { position: absolute; left: 0; top: 0; transform-origin: 0 0; user-select: none; pointer-events: none; }
+#trail { position: absolute; inset: 0; pointer-events: none; }
+.m { position: absolute; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; padding: 0; border: 0; border-radius: 50%; background: none; will-change: transform; }
+.m > svg { display: block; width: 30px; height: 30px; overflow: visible; }
+.m circle { fill: var(--c); stroke: #14181b; stroke-width: 1.5; }
+.m use { color: #14181b; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.m.idle circle { fill: #14181b; stroke: var(--c); } .m.idle use { color: var(--c); }
+.m:hover, .m.on { z-index: 5; } .m:hover circle, .m.on circle { stroke: #fff; stroke-width: 2.5; }
+.m.far circle { r: 5.5px; } .m.far use { display: none; }
+.p { position: absolute; left: 0; top: 0; z-index: 10; pointer-events: none; color: var(--c); }
+.p svg { position: absolute; width: 2.25rem; height: 2.25rem; left: -1.125rem; top: -1.125rem; fill: var(--c); stroke: #14181b; stroke-width: 1.4; stroke-linejoin: round; }
+.p b { position: absolute; left: 1.2rem; top: -.75rem; white-space: nowrap; font-weight: 600; font-size: .8125rem; padding: .05rem .45rem; border-radius: .25rem; background: #14181b; color: var(--c); }
+#tip { position: absolute; z-index: 20; pointer-events: none; max-width: 18rem; padding: .35rem .6rem; border-radius: .375rem; background: #14181b; box-shadow: 0 4px 14px rgb(0 0 0 / .45); }
+#tip small { display: block; color: var(--soft); }
+#tools { position: absolute; left: .75rem; top: .75rem; display: flex; gap: .5rem; z-index: 15; }
+#tools button, #tools select { height: 2.25rem; padding: 0 .75rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--panel); }
+#tools button:hover, #tools select:hover { background: var(--raised); }
+#tools button[aria-pressed=true] { background: var(--me); border-color: var(--me); color: #14181b; font-weight: 600; }
+#zoom { display: flex; } #zoom button { width: 2.25rem; padding: 0; } #zoom button:first-child { border-radius: .375rem 0 0 .375rem; } #zoom button:last-child { border-radius: 0 .375rem .375rem 0; border-left: 0; }
+#note { position: absolute; left: 50%; top: 4rem; transform: translateX(-50%); z-index: 15; max-width: min(34rem, 90%); padding: .6rem 1rem; border-radius: .375rem; background: var(--panel); border: 1px solid var(--me); }
+
+aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+#people { padding: .75rem; display: grid; gap: .375rem; border-bottom: 1px solid var(--line); }
+.who { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: 0 .6rem; align-items: center; width: 100%; padding: .45rem .5rem; border: 0; border-radius: .375rem; background: none; text-align: left; }
+.who:hover { background: var(--raised); }
+.who i { width: .75rem; height: .75rem; border-radius: 50%; background: var(--c); }
+.who strong { font-weight: 600; } .who small, .row small { color: var(--soft); font-size: .8125rem; }
+.who small { grid-column: 2; } .who span:last-of-type { text-align: right; }
+#find { padding: .75rem .75rem .5rem; display: grid; gap: .6rem; }
+#find h1 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+#q { width: 100%; height: 2.25rem; padding: 0 .75rem; border: 1px solid var(--line); border-radius: .375rem; background: var(--ground); caret-color: var(--me); }
+#q::placeholder { color: var(--soft); }
+#kinds { display: flex; flex-wrap: wrap; gap: .375rem; }
+#kinds button { display: inline-flex; align-items: center; gap: .35rem; height: 1.875rem; padding: 0 .6rem; border: 1px solid var(--line); border-radius: .375rem; background: none; color: var(--soft); font-size: .8125rem; }
+#kinds button:hover { background: var(--raised); }
+#kinds button[aria-pressed=true] { color: var(--ink); background: var(--raised); border-color: var(--c); }
+#kinds svg { color: var(--c); }
+#list { flex: 1; min-height: 0; overflow: auto; padding: 0 .375rem .75rem; margin: 0; list-style: none; scrollbar-color: var(--line) transparent; }
+.row { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: 0 .6rem; align-items: center; width: 100%; padding: .5rem .375rem; border: 0; border-radius: .375rem; background: none; text-align: left; }
+.row:hover, .row.on { background: var(--raised); }
+.row > svg { font-size: 1.15rem; color: var(--c); justify-self: center; }
+.row > span { overflow: hidden; } .row small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row em { font-style: normal; display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+.row em svg { color: var(--soft); font-size: .95rem; }
+.empty { padding: 1rem .75rem; color: var(--soft); }
+#card { border-top: 1px solid var(--line); padding: .875rem 1rem 1rem; max-height: 46%; overflow: auto; background: var(--raised); scrollbar-color: var(--line) transparent; }
+#card header { display: flex; gap: .75rem; align-items: start; justify-content: space-between; }
+#card h2 { margin: 0; font-size: 1.0625rem; line-height: 1.3; font-weight: 600; text-wrap: balance; }
+#card header button { border: 0; background: none; padding: .125rem; font-size: 1.15rem; border-radius: .25rem; color: var(--soft); display: grid; }
+#card header button:hover { color: var(--ink); }
+#card p { margin: .25rem 0 0; color: var(--soft); } #card .pay { color: var(--ink); }
+#card ul { margin: .6rem 0 0; padding: 0; list-style: none; display: grid; gap: .3rem; }
+#card li { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); gap: .5rem; align-items: start; } #card li svg { margin-top: .2em; color: var(--soft); }
+#card li.done { color: var(--soft); text-decoration: line-through; } #card li.done svg { color: var(--service); }
+#card li small { display: block; color: var(--soft); text-decoration: none; }
+footer { padding: .5rem 1rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .8125rem; }
+@media (max-width: 760px) { body { grid-template-columns: 1fr; grid-template-rows: 55% 45%; } aside { border-left: 0; border-top: 1px solid var(--line); } #card { max-height: 60%; } }
+@media (prefers-reduced-motion: no-preference) { .row, .who, #kinds button, #tools button { transition: background-color .15s; } }
+</style>
+</head>
+<body>
+<svg hidden aria-hidden="true">
+  <symbol id="task" viewBox="0.5 0 24 24"><path d="M6 3h9l4 4v14H6zM9 11h7M9 15h7"/></symbol>
+  <symbol id="cargo" viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></symbol>
+  <symbol id="vehicle" viewBox="0 1.25 24 24"><path d="M3 7h10v9H3zM13 10h4l4 3v3h-8"/><circle cx="7" cy="17.5" r="2"/><circle cx="17" cy="17.5" r="2"/></symbol>
+  <symbol id="trailer" viewBox="0 1.25 24 24"><path d="M3 7h15v8H3zM18 14h3"/><circle cx="7" cy="17.5" r="2"/><circle cx="13" cy="17.5" r="2"/></symbol>
+  <symbol id="garage" viewBox="0 0 24 24"><path d="M3 20V9l9-5 9 5v11M7 20v-8h10v8M7 16h10"/></symbol>
+  <symbol id="fuel" viewBox="0 0 24 24"><path d="M5 20V4h9v16M3 20h13M8 8h3M14 9l4 3v5a1.5 1.5 0 003 0V9l-3-3"/></symbol>
+  <symbol id="repair" viewBox="0.31 -0.03 24 24"><path d="M14.5 6.5a4 4 0 015-1l-3 3 1 2 2 1 3-3a4 4 0 01-5.500 5L9 21l-4-4 8.500-8a4 4 0 011-2.500z" transform="scale(.92) translate(-.5 0)"/></symbol>
+  <symbol id="trailers" viewBox="0 0 24 24"><path d="M3 9h18l-2-5H5zM5 9v11h14V9M9 20v-6h6v6"/></symbol>
+  <symbol id="gateway" viewBox="0 0 24 24"><path d="M4 20v-8a8 8 0 0116 0v8M8 20v-8a4 4 0 018 0v8"/></symbol>
+  <symbol id="water" viewBox="0 -0.5 24 24"><path d="M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z"/></symbol>
+  <symbol id="upgrade" viewBox="0 0.5 24 24"><path d="M12 20V6M6 11l6-6 6 6M5 20h14"/></symbol>
+  <symbol id="tower" viewBox="0 0.5 24 24"><path d="M7 4h10v5H7zM8 9L6 21M16 9l2 12M7.500 14h9M6.500 18h11"/></symbol>
+  <symbol id="way" viewBox="0 0 24 24"><path d="M12 20V4M6 10l6-6 6 6"/></symbol>
+  <symbol id="pin" viewBox="0 0.5 24 24"><path d="M12 21c-4-5-6-8-6-11a6 6 0 0112 0c0 3-2 6-6 11z"/><circle cx="12" cy="10" r="2"/></symbol>
+  <symbol id="ok" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<main id="map" aria-label="Térkép">
+  <img id="pic" alt="" draggable="false" hidden>
+  <div id="tiles"></div>
+  <canvas id="trail"></canvas>
+  <div id="marks"></div>
+  <div id="people-marks"></div>
+  <div id="tools">
+    <button id="follow" aria-pressed="true">Követés</button>
+    <div id="zoom"><button id="out" aria-label="Kicsinyítés">−</button><button id="in" aria-label="Nagyítás">+</button></div>
+    <select id="level" aria-label="Pálya"></select>
+  </div>
+  <div id="note" role="status">Csatlakozás a játékhoz…</div>
+  <div id="tip" hidden></div>
+</main>
+
+<aside>
+  <div id="people"></div>
+  <div id="find">
+    <h1 id="head">A közeledben</h1>
+    <input id="q" type="search" placeholder="Keresés: küldetés, rakomány, kocsi" aria-label="Keresés">
+    <div id="kinds"></div>
+  </div>
+  <ul id="list"></ul>
+  <section id="card" hidden aria-live="polite"></section>
+  <footer id="foot">Küldetések betöltése…</footer>
+</aside>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id), SVG = 'http://www.w3.org/2000/svg';
+const KINDS = {
+  task:    { name: 'Küldetések',     color: '--task',    on: true },
+  cargo:   { name: 'Rakomány',       color: '--cargo',   on: true },
+  vehicle: { name: 'Járművek',       color: '--vehicle', on: true },
+  service: { name: 'Szolgáltatások', color: '--service', on: true },
+  upgrade: { name: 'Fejlesztések',   color: '--upgrade', on: true },
+  tower:   { name: 'Kilátók',        color: '--tower',   on: true } };
+const SERVICE = { garage: 'Garázs', fuel: 'Üzemanyag', repair: 'Javítás', trailers: 'Utánfutóbolt', gateway: 'Átjáró', water: 'Víz' };
+const STATE = { active: 'Folyamatban', available: 'Elérhető', locked: 'Zárolt', finished: 'Kész' };
+const num = n => Math.round(n).toLocaleString('hu-HU');
+const metres = d => d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km';
+
+let world = null, live = null, progress = null, level = null, picked = null, items = [], choice = null, follow = true;
+let view = { x: 0, z: 0, s: 1 }, moved = false;          // centre in metres, pixels per metre
+const shown = new Map(), trails = new Map();             // player name -> smoothed position; name|level -> way taken
+const marks = new Map();
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+function icon(id) {
+  const s = document.createElementNS(SVG, 'svg'), u = document.createElementNS(SVG, 'use');
+  s.setAttribute('class', 'i'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
+  u.setAttribute('href', '#' + id); s.append(u); return s;
+}
+// Circle and icon in one drawing, so that they share their centre at every zoom and screen scale.
+function badge(id) {
+  const s = document.createElementNS(SVG, 'svg'), c = document.createElementNS(SVG, 'circle'), u = document.createElementNS(SVG, 'use');
+  s.setAttribute('viewBox', '0 0 30 30'); s.setAttribute('aria-hidden', 'true');
+  for (const [k, v] of Object.entries({ cx: 15, cy: 15, r: 13 })) c.setAttribute(k, v);
+  for (const [k, v] of Object.entries({ href: '#' + id, x: 7, y: 7, width: 16, height: 16 })) u.setAttribute(k, v);
+  s.append(c, u); return s;
+}
+async function get(url) { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+/* ---- where things are ---- */
+const size = () => ({ w: $('map').clientWidth, h: $('map').clientHeight });
+const toScreen = (x, z) => { const { w, h } = size(); return [w / 2 + (x - view.x) * view.s, h / 2 - (z - view.z) * view.s]; };
+const me = () => live && (live.players.find(p => p.me && p.x != null) || live.players.find(p => p.x != null));
+const m0 = () => { const m = me(); return m && m.level === level; };
+const origin = () => { const m = me(); return m && m.level === level ? m : null; };
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const bearing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z) * 180 / Math.PI;
+const WINDS = ['északra', 'északkeletre', 'keletre', 'délkeletre', 'délre', 'délnyugatra', 'nyugatra', 'északnyugatra'];
+const wind = (a, b) => WINDS[Math.round((bearing(a, b) + 360) / 45) % 8];
+
+/* ---- list of everything on the map ---- */
+function build() {
+  items = [];
+  if (!world) return;
+  const at = new Map(world.places.map(p => [p.id, p])), st = progress && progress.tasks || {};
+  for (const p of world.places) {
+    if (p.kind === 'cargo' && p.cargo.length) items.push({ key: p.id, kind: 'cargo', icon: 'cargo', name: p.name || 'Rakomány', sub: p.cargo.join(', '), spots: [p], cargo: p.cargo });
+    else if (p.kind in SERVICE) items.push({ key: p.id, kind: 'service', icon: p.kind, name: p.to ? 'Átjáró: ' + p.to : p.name || SERVICE[p.kind], sub: SERVICE[p.kind], spots: [p] });
+    else if (p.kind === 'upgrade') { const got = progress && progress.upgrades && progress.upgrades[p.id]; const u = p.upgrades.map(describe), own = u.some(x => x.own.length);
+      items.push({ key: p.id, kind: 'upgrade', icon: 'upgrade', upgrades: u, name: u.length ? u.map(x => x.name).join(', ') : p.name || 'Fejlesztés', spots: [p], idle: got,
+        sub: [got ? 'Már felvettétek' : '', u.length && u[0].trucks.length ? u[0].trucks.map(t => t.name).slice(0, 3).join(', ') : '', !got && own ? 'van ilyen kocsid' : ''].filter(Boolean).join(' · ') }); }
+    else if (p.kind === 'tower') { const got = progress && progress.towers && progress.towers[p.id]; items.push({ key: p.id, kind: 'tower', icon: 'tower', name: 'Kilátó', sub: got ? 'Felfedezve' : progress && progress.towers ? 'Még nincs felfedezve' : '', spots: [p], idle: got }); }
+  }
+  for (const t of world.tasks) {
+    const s = st[t.id] || { state: '' };
+    if (s.state === 'finished') continue;
+    const open = (s.parts || []).filter(p => p.done < p.needed);
+    let ids = s.state === 'active' && open.length ? open.flatMap(p => p.zones) : t.giver ? [t.giver] : t.zones;
+    let spots = [...new Set(ids)].map(i => at.get(i)).filter(Boolean);
+    if (!spots.length) spots = [t.giver, ...t.zones].map(i => at.get(i)).filter(Boolean);
+    const todo = open.map(partText).join(', ');
+    items.push({ key: t.id, kind: 'task', icon: 'task', name: t.title, task: t, state: s, spots, idle: s.state !== 'active',
+      sub: [STATE[s.state], s.state === 'active' ? todo : t.money ? num(t.money) + ' pénz' : ''].filter(Boolean).join(' · ') });
+  }
+}
+const PARTS = [
+  [/suspension_active/, 'Állítható felfüggesztés', 'Menet közben emelheted a kocsit. Mély sárban, hóban és sziklán nem akad fenn, úton pedig leengedve stabilabb.'],
+  [/suspension_ultimate/, 'Legmagasabb felfüggesztés', 'A legnagyobb hasmagasság ehhez a kocsihoz: ritkábban akadsz fenn, de magasabbra kerül a súlypontja.'],
+  [/suspension/, 'Emelt felfüggesztés', 'Nagyobb hasmagasság: mély sárban, hóban és sziklán ritkábban akadsz fenn, és nagyobb kerék is férhet alá.'],
+  [/allwheel|transferbox/, 'Összkerékhajtás (AWD)', 'Minden kerék hajt, amikor bekapcsolod. Sárban, hóban és emelkedőn ez az egyik legtöbbet érő fejlesztés.'],
+  [/diff_lock/, 'Differenciálzár', 'Ha az egyik kerék elpörög, a többi akkor is húz. Sárban és egyenetlen terepen sokat segít.'],
+  [/engine/, 'Motor', 'Másik, általában erősebb motor: nehéz rakománnyal és emelkedőn jobban húz.'],
+  [/gearbox/, 'Váltó', 'Másik váltó, más áttételekkel.'], [/winch/, 'Csörlő', 'Jobb csörlő a kimentéshez.'],
+  [/detector/, 'Fémdetektor', 'Elásott, rejtett dolgokat keres. Egyes küldetésekhez is kell.'], [/wheel|tire/, 'Kerék', 'Új kerék ehhez a járműhöz.'] ];
+function describe(u) {
+  const k = PARTS.find(x => x[0].test(u.id.toLowerCase())) || [null, 'Fejlesztés', ''], mine = new Set(progress && progress.owned || []);
+  return { name: k[1], what: k[2], title: u.title, trucks: u.trucks, own: u.trucks.filter(t => mine.has(t.type)) };
+}
+function partText(p) {
+  if (p.kind === 'cargo') return `${p.name} ${p.done}/${p.needed}`;
+  if (p.kind === 'visit') return p.to || 'Helyszín felkeresése';
+  return 'Jármű leszállítása';
+}
+function vehicles() {
+  if (!live) return [];
+  const m = me();
+  if (!m || m.level !== level) return [];
+  return live.vehicles.map(v => ({ key: v.id, kind: 'vehicle', icon: /trailer|cargo_|semi/.test(v.type) ? 'trailer' : 'vehicle', name: v.name, sub: /trailer|cargo_|semi/.test(v.type) ? 'Utánfutó vagy rakomány' : 'Letett kocsi', spots: [v], idle: true }));
+}
+function near(item, from) {
+  if (!item.spots.length) return null;
+  if (!from) return { spot: item.spots[0], d: null };
+  let best = null;
+  for (const s of item.spots) { const d = distance(from, s); if (!best || d < best.d) best = { spot: s, d }; }
+  return best;
+}
+function visible() {
+  const q = $('q').value.trim().toLocaleLowerCase('hu');
+  return [...items, ...vehicles()].filter(i => KINDS[i.kind].on
+    && (q ? (i.name + ' ' + i.sub + ' ' + (i.task ? i.task.steps.join(' ') : '')).toLocaleLowerCase('hu').includes(q)
+          : !(i.kind === 'task' && i.state.state === 'locked') && !(i.kind === 'upgrade' && i.idle) ));
+}
+
+/* ---- drawing ---- */
+function drawList() {
+  const from = origin(), all = visible().map(i => ({ i, n: near(i, from) })).filter(x => x.n);
+  all.sort((a, b) => from ? a.n.d - b.n.d : a.i.name.localeCompare(b.i.name));
+  $('head').textContent = from ? 'A közeledben' : 'A pályán';
+  const list = $('list'), top = list.scrollTop, focus = document.activeElement && document.activeElement.dataset.key;
+  list.replaceChildren(...all.slice(0, 80).map(({ i, n }) => {
+    const b = el('button', { className: 'row' + (choice === i.key ? ' on' : ''), type: 'button' }, icon(i.icon),
+      el('span', {}, i.name, el('small', { textContent: i.sub, title: i.sub })));
+    b.dataset.key = i.key; b.style.setProperty('--c', `var(${KINDS[i.kind].color})`);
+    if (n.d != null) { const w = icon('way'); w.style.transform = `rotate(${bearing(from, n.spot)}deg)`; b.append(el('em', { title: wind(from, n.spot) }, metres(n.d), w)); }
+    b.onclick = () => choose(i.key, true);
+    return el('li', {}, b);
+  }));
+  if (!all.length) list.append(el('li', { className: 'empty', textContent: world ? 'Nincs találat. Kapcsolj be több szűrőt, vagy írj mást a keresőbe.' : 'Tölts be egy pályát a játékban, és itt megjelenik, mi van a közeledben.' }));
+  list.scrollTop = top;
+  if (focus) { const b = [...list.querySelectorAll('.row')].find(x => x.dataset.key === focus); if (b) b.focus({ preventScroll: true }); }
+  drawMarks(all.map(x => x.i));
+}
+function drawMarks(all) {
+  const keep = new Set();
+  for (const i of all) i.spots.forEach((s, n) => {
+    const key = i.key + '#' + n; keep.add(key);
+    let m = marks.get(key);
+    if (!m) {
+      m = { b: el('button', { type: 'button' }, badge(i.icon)) };
+      m.b.onclick = () => { if (!moved) choose(m.item.key, false); };
+      m.b.onpointerenter = () => tip(m); m.b.onpointerleave = () => $('tip').hidden = true;
+      $('marks').append(m.b); marks.set(key, m);
+    }
+    m.item = i; m.spot = s;
+    m.b.className = 'm' + (i.idle ? ' idle' : '') + (choice === i.key ? ' on' : '');
+    m.b.style.setProperty('--c', `var(${KINDS[i.kind].color})`);
+    m.b.setAttribute('aria-label', i.name + (i.sub ? ', ' + i.sub : ''));
+  });
+  for (const [k, m] of marks) if (!keep.has(k)) { m.b.remove(); marks.delete(k); }
+  place();
+}
+function place() {
+  const { w, h } = size(), far = view.s < .55;
+  for (const m of marks.values()) {
+    const [x, y] = toScreen(m.spot.x, m.spot.z), off = x < -30 || y < -30 || x > w + 30 || y > h + 30;
+    m.b.style.display = off ? 'none' : '';
+    if (!off) { m.b.style.transform = `translate(${x}px, ${y}px)`; m.b.classList.toggle('far', far && choice !== m.item.key && m.item.kind !== 'task'); }
+  }
+  const pic = $('pic');
+  if (!pic.hidden) {
+    const s = view.s / world.pixelsPerMetre, [x, y] = toScreen(-pic.naturalWidth / 2 / world.pixelsPerMetre, pic.naturalHeight / 2 / world.pixelsPerMetre);
+    pic.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
+  }
+  placeTiles();
+}
+function tip(m) {
+  const t = $('tip'), [x, y] = toScreen(m.spot.x, m.spot.z), from = origin(), { w, h } = size();
+  t.replaceChildren(m.item.name, el('small', { textContent: [m.item.sub, from && metres(distance(from, m.spot)) + ' ' + wind(from, m.spot)].filter(Boolean).join(' · ') }));
+  t.hidden = false;
+  t.style.left = Math.min(x + 18, w - t.offsetWidth - 8) + 'px'; t.style.top = Math.min(y + 14, h - t.offsetHeight - 8) + 'px';
+}
+const route = () => live && live.routes && live.routes[level] || [];
+function routeText() {
+  const m = me(), n = route().length, r = m && m.me && m.level === level ? [[m.x, m.z], ...route()] : route(); let d = 0;
+  for (let i = 1; i < r.length; i++) d += Math.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]);
+  return n ? `útvonal: ${n} pont${d ? ', ' + metres(d) : ''}` : '';
+}
+function drawPeople() {
+  const m = me(), list = live ? [...live.players].sort((a, b) => b.me - a.me) : [];
+  $('people').hidden = !list.length;
+  $('people').replaceChildren(...list.map(p => {
+    const s = shown.get(p.name), right = p === m ? (s && s.speed > 1 ? Math.round(s.speed) + ' km/h' : 'áll')
+      : m && p.x != null && p.level === m.level ? metres(distance(m, p)) : '';
+    const b = el('button', { className: 'who', type: 'button' }, el('i'), el('strong', { textContent: p.name + (p.me ? ' (te)' : '') }), el('span', { textContent: right }),
+      el('small', { textContent: [p.vehicle, p.map, p === m ? routeText() : '', p.x == null ? 'helye nem látszik' : p !== m && m && p.level === m.level ? wind(m, p) : ''].filter(Boolean).join(' · ') }));
+    b.style.setProperty('--c', p.me ? 'var(--me)' : 'var(--mate)');
+    b.disabled = p.x == null;
+    b.onclick = () => { if (p.level !== level) { picked = null; setLevel(p.level); } setFollow(p === m); view.x = p.x; view.z = p.z; if (view.s < 1) view.s = 1.2; place(); };
+    return b;
+  }));
+}
+function choose(key, go) {
+  choice = choice === key && !go ? null : key;
+  const i = [...items, ...vehicles()].find(x => x.key === choice);
+  if (go && i && i.spots.length) { const n = near(i, origin()); setFollow(false); view.x = n.spot.x; view.z = n.spot.z; if (view.s < 1) view.s = 1.2; }
+  drawCard(); drawList();
+}
+function drawCard() {
+  const c = $('card'), i = [...items, ...vehicles()].find(x => x.key === choice);
+  c.hidden = !i;
+  if (!i) return;
+  const from = origin(), n = near(i, from), close = el('button', { type: 'button', ariaLabel: 'Bezárás' }, icon('close'));
+  close.onclick = () => choose(i.key, false);
+  const lines = el('ul'), line = (ic, text, sub, done) => lines.append(el('li', { className: done ? 'done' : '' }, icon(done ? 'ok' : ic), el('span', {}, text, sub ? el('small', { textContent: sub }) : null)));
+  const source = name => {
+    const s = items.filter(x => x.kind === 'cargo' && x.cargo.includes(name)).map(x => ({ x, n: near(x, from) })).sort((a, b) => (a.n.d || 0) - (b.n.d || 0))[0];
+    return s ? 'Felvehető itt: ' + s.x.name + (s.n.d != null ? ', ' + metres(s.n.d) + ' ' + wind(from, s.n.spot) : '') : 'Ezen a pályán nincs állandó felvevőhelye';
+  };
+  if (i.task) {
+    const s = i.state;
+    if (s.parts && s.parts.length) for (const p of s.parts) {
+      const done = p.done >= p.needed;
+      line(p.kind === 'cargo' ? 'cargo' : p.kind === 'visit' ? 'pin' : 'trailer', partText(p), done ? '' : [p.kind !== 'visit' && p.to ? 'Ide: ' + p.to : '', p.kind === 'cargo' ? source(p.name) : ''].filter(Boolean).join('. '), done);
+    } else for (const x of i.task.steps) line('pin', x);
+    if (s.first) line('task', 'Előbb kell: ' + s.first.join(', '));
+  } else if (i.cargo) for (const x of i.cargo) {
+    const need = items.filter(t => t.task && (t.state.parts || []).some(p => p.kind === 'cargo' && p.name === x && p.done < p.needed));
+    line('cargo', x, need.length ? 'Kell ide: ' + need.map(t => t.name).join(', ') : '');
+  }
+  for (const u of i.upgrades || []) {
+    line('upgrade', u.what, u.title ? 'A játékban így hívják: ' + u.title : '');
+    for (const t of u.trucks) {
+      const here = m0() ? live.vehicles.filter(v => v.type === t.type).map(v => ({ v, d: from ? distance(from, v) : 0 })).sort((a, b) => a.d - b.d)[0] : null, inIt = m0() && live.players.find(p => p.vehicle === t.name && p.level === level);
+      line('vehicle', 'Ehhez: ' + t.name, [u.own.includes(t) ? 'Van ilyen kocsid' : 'Nincs ilyen kocsid', inIt ? 'most ' + (inIt.me ? 'te' : inIt.name) + ' vezeti' : here ? 'egy itt áll a pályán' + (from ? ', ' + metres(here.d) + ' ' + wind(from, here.v) : '') : ''].filter(Boolean).join(', '));
+    }
+  }
+  c.replaceChildren(el('header', {}, el('h2', { textContent: i.name }), close),
+    el('p', { textContent: [i.task ? STATE[i.state.state] : i.kind === 'cargo' ? 'Felvehető rakomány' : i.sub, n && n.d != null ? metres(n.d) + ' ' + wind(from, n.spot) : ''].filter(Boolean).join(' · ') }),
+    ...(i.task && i.task.money + i.task.xp ? [el('p', { className: 'pay', textContent: `${num(i.task.money)} pénz, ${num(i.task.xp)} XP` })] : []), lines);
+}
+
+/* ---- twice the detail when close ---- */
+const tiles = new Map(), FINE = [4, 8, 16];
+function placeTiles() {
+  if (!world) return;
+  const { w, h } = size(), pic = $('pic'), W = pic.naturalWidth / world.pixelsPerMetre, H = pic.naturalHeight / world.pixelsPerMetre, need = view.s * (devicePixelRatio || 1);
+  const wanted = new Set();
+  // the coarser tiles stay below until the finer ones have arrived
+  if (!pic.hidden && need > 2.3) for (const z of need > 9 ? [4, 16] : need > 4.6 ? [4, 8] : [4]) {
+    const T = world.tilePixels / z, x0 = Math.floor((view.x - w / 2 / view.s + W / 2) / T), x1 = Math.floor((view.x + w / 2 / view.s + W / 2) / T);
+    const y0 = Math.floor((H / 2 - view.z - h / 2 / view.s) / T), y1 = Math.floor((H / 2 - view.z + h / 2 / view.s) / T);
+    for (let y = Math.max(0, y0); y <= Math.min(Math.ceil(H / T) - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(Math.ceil(W / T) - 1, x1); x++) wanted.add(z + '-' + x + '-' + y);
+  }
+  for (const k of wanted) if (!tiles.has(k)) {
+    const [z, x, y] = k.split('-').map(Number), e = el('img', { alt: '', draggable: false });
+    e.style.visibility = 'hidden'; e.style.zIndex = z; e.onload = () => e.style.visibility = ''; e.src = `/tile?level=${level}&z=${z}&x=${x}&y=${y}&v=${world.picture}`;
+    $('tiles').append(e); tiles.set(k, { e, z, x, y });
+  }
+  for (const [k, t] of tiles) {
+    const show = wanted.has(k);
+    if (!show && (tiles.size > 160 || !t.e.complete)) { t.e.src = ''; t.e.remove(); tiles.delete(k); continue; }
+    t.e.style.display = show ? '' : 'none';
+    if (show) { const T = world.tilePixels / t.z, [x, y] = toScreen(t.x * T - W / 2, H / 2 - t.y * T); t.e.style.transform = `translate(${x}px, ${y}px) scale(${view.s / t.z * 1.0008})`; }
+  }
+}
+
+/* ---- players, smoothly ---- */
+function frame(t) {
+  requestAnimationFrame(frame);
+  const box = $('people-marks'), here = live ? live.players.filter(p => p.x != null && p.level === level) : [];
+  for (const p of here) {
+    let s = shown.get(p.name);
+    if (!s || Math.hypot(s.x - p.x, s.z - p.z) > 80 || s.level !== level) { shown.set(p.name, s = Object.assign(s || { turn: 0, speed: 0 }, { x: p.x, z: p.z, level })); }
+    const k = 1 - Math.exp(-Math.min(100, t - (s.t || t)) / 180); s.t = t;
+    s.x += (p.x - s.x) * k; s.z += (p.z - s.z) * k;
+    if (!s.e) {
+      const g = document.createElementNS(SVG, 'svg'), d = document.createElementNS(SVG, 'path');
+      g.setAttribute('viewBox', '0 0 24 24'); d.setAttribute('d', 'M12 2.500l6.500 18L12 16.500 5.500 20.500z'); g.append(d);
+      s.g = g; s.e = el('div', { className: 'p' }, g, el('b', { textContent: p.name })); s.e.style.setProperty('--c', p.me ? 'var(--me)' : 'var(--mate)'); box.append(s.e);
+    }
+    const [x, y] = toScreen(s.x, s.z);
+    s.e.hidden = false; s.e.style.transform = `translate(${x}px, ${y}px)`; s.g.style.transform = `rotate(${s.turn}deg)`;
+  }
+  for (const [n, s] of shown) if (s.e && !here.some(p => p.name === n)) s.e.hidden = true;
+  const m = origin(), s = m && shown.get(m.name);
+  if (follow && s && (Math.abs(view.x - s.x) + Math.abs(view.z - s.z) > .02)) { view.x = s.x; view.z = s.z; place(); }
+  drawTrail();
+}
+function drawTrail() {
+  const c = $('trail'), { w, h } = size(), r = devicePixelRatio || 1;
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r); c.style.width = w + 'px'; c.style.height = h + 'px'; }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h);
+  for (const t of trails.values()) {
+    if (t.level !== level) continue;
+    const p = live && live.players.find(x => x.name === t.name), s = p && p.level === level && shown.get(t.name);
+    g.beginPath();
+    let up = true, px = 0, py = 0;
+    for (const a of t.path) {
+      if (!a) { up = true; continue; }
+      const [x, y] = toScreen(a[0], a[1]);
+      if (up) g.moveTo(x, y); else if (Math.abs(x - px) + Math.abs(y - py) < 1.5) continue; else g.lineTo(x, y);
+      up = false; px = x; py = y;
+    }
+    const e = t.path[t.path.length - 1];
+    if (s && e && Math.hypot(s.x - e[0], s.z - e[1]) < 80) g.lineTo(...toScreen(s.x, s.z));
+    g.lineJoin = g.lineCap = 'round';
+    g.lineWidth = 5; g.strokeStyle = 'rgb(20 24 27 / .7)'; g.stroke();
+    g.lineWidth = 2.5; g.strokeStyle = p && p.me ? '#f2c230' : '#5cc3f2'; g.stroke();
+  }
+  drawRoute(g);
+}
+// The route drawn on the game's own map: dashed, from the truck through the numbered points.
+function drawRoute(g) {
+  const r = route().map(a => toScreen(a[0], a[1]));
+  if (!r.length) return;
+  const m = me(), s = m && m.me && m.level === level && shown.get(m.name);
+  g.beginPath(); if (s) g.moveTo(...toScreen(s.x, s.z)); for (const a of r) g.lineTo(...a);
+  g.lineJoin = g.lineCap = 'round';
+  g.lineWidth = 6; g.strokeStyle = 'rgb(20 24 27 / .8)'; g.stroke();
+  g.setLineDash([9, 8]); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); g.setLineDash([]);
+  g.font = '600 12px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  r.forEach(([x, y], i) => {
+    g.beginPath(); g.arc(x, y, 10, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#14181b'; g.stroke();
+    g.fillStyle = '#14181b'; g.fillText(i + 1, x, y + .5);
+  });
+}
+function track(now) {
+  for (const p of live.players) {
+    if (p.x == null) continue;
+    const key = p.name + '|' + p.level;
+    let t = trails.get(key);
+    if (!t) trails.set(key, t = { name: p.name, level: p.level, path: [], log: [] });
+    const last = t.path[t.path.length - 1], step = last ? Math.hypot(p.x - last[0], p.z - last[1]) : Infinity;
+    if (step > 80 && last) { t.path.push(null); t.log = []; }        // back to the garage, or into another truck
+    if (step > 3) { t.path.push([p.x, p.z]); if (t.path.length > 8000) t.path.splice(0, 800); }
+    t.log.push([now, p.x, p.z]); while (t.log.length > 2 && now - t.log[0][0] > 1500) t.log.shift();
+    const a = t.log[0], d = Math.hypot(p.x - a[1], p.z - a[2]), s = shown.get(p.name);
+    if (s) {
+      s.speed = now > a[0] ? d / (now - a[0]) * 3600 : 0;
+      if (d > 1) { const to = Math.atan2(p.x - a[1], p.z - a[2]) * 180 / Math.PI; s.turn += ((to - s.turn) % 360 + 540) % 360 - 180; }
+    }
+  }
+}
+
+/* ---- asking the server ---- */
+let failed = 0;
+// The server remembers the way each player took, also while this page was closed or hidden.
+async function askWays() {
+  try { for (const w of await get('/api/ways')) { const k = w.name + '|' + w.level, t = trails.get(k); trails.set(k, { name: w.name, level: w.level, path: w.path, log: t ? t.log : [] }); } } catch (e) { }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) askWays(); });
+async function askLive() {
+  try {
+    live = await get('/api/live' + (document.hidden ? '?away=1' : '')); failed = 0; track(performance.now());
+    const m = me();
+    if (!picked && m && m.level !== level) setLevel(m.level);
+    note(live.error);
+    if (live.version !== (progress && progress.version)) askProgress();
+  } catch (e) { if (++failed > 3) note('A térképprogram leállt. Indítsd el újra, és ez az oldal magától folytatja.'); }
+  setTimeout(askLive, document.hidden ? 1500 : 250);
+}
+const HU = [[/not running/, 'A SnowRunner nem fut. Indítsd el, és tölts be egy pályát.'], [/no map is loaded|No vehicles/, 'A játék fut, de nincs betöltött pálya. Tölts be egyet, és magától megjelenik.'],
+  [/Connecting/, 'Csatlakozás a játékhoz…'], [/No player entry/, 'A pálya be van töltve, de nem látom, melyik kocsiban ülsz. Ülj be egybe, vagy válassz pályát fent.'], [/refused read access/, 'A Windows nem engedi olvasni a játékot. Ha a játék rendszergazdaként fut, indítsd így a térképet is.']];
+function note(text) { const n = $('note'); n.hidden = !text; if (text) { const h = HU.find(x => x[0].test(text)); n.textContent = h ? h[1] : text; } }
+let asking = false;
+async function askProgress() {
+  if (!level || asking) return;
+  asking = true;
+  try {
+    const l = level, p = await get('/api/progress?level=' + l);
+    if (!p.waiting && l === level) {
+      progress = p; build(); drawCard(); drawList();
+      const s = Object.values(p.tasks);
+      $('foot').textContent = `${world ? world.name : ''}: ${s.filter(x => x.state === 'finished').length}/${s.length} küldetés kész` + (p.towers ? `, ${Object.values(p.towers).filter(Boolean).length}/${Object.keys(p.towers).length} kilátó` : '') + (p.age > 90 ? `. ${Math.round(p.age / 60)} perce frissült.` : '');
+    }
+  } catch (e) { } finally { asking = false; }
+}
+async function setLevel(l) {
+  level = l; world = null; progress = null; choice = null; $('pic').hidden = true; for (const t of tiles.values()) t.e.remove(); tiles.clear(); $('card').hidden = true; build(); drawList();
+  if ([...$('level').options].some(o => o.value === l)) $('level').value = l;
+  let w;
+  for (;;) { try { w = await get('/api/map?level=' + l); if (!w.waiting) break; } catch (e) { } if (level !== l) return; await new Promise(r => setTimeout(r, 700)); }
+  if (level !== l) return;
+  world = w; document.title = w.name + ' – SnowRunner élő térkép';
+  const pic = $('pic');
+  pic.onload = () => { if (level === l) { pic.hidden = false; if (!origin()) { view.x = view.z = 0; view.s = Math.min(size().w, size().h) / (pic.naturalHeight / w.pixelsPerMetre); } place(); } };
+  pic.onerror = () => { if (level === l) note('Ehhez a pályához nem találtam térképképet, de a helyszínek így is látszanak.'); };
+  pic.src = '/picture?level=' + l + '&v=' + w.picture;
+  $('foot').textContent = 'A térkép rajzolása, első alkalommal néhány másodperc…';
+  view.s = 1.2; build(); drawList(); askProgress();
+}
+async function levels() {
+  for (;;) {
+    try {
+      const l = await get('/api/levels');
+      if (Array.isArray(l)) {
+        const groups = new Map();
+        for (const x of l) { if (!groups.has(x.region)) groups.set(x.region, el('optgroup', { label: x.region })); groups.get(x.region).append(el('option', { value: x.level, textContent: x.name })); }
+        $('level').replaceChildren(...groups.values()); if (level) $('level').value = level; return;
+      }
+    } catch (e) { }
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+
+/* ---- controls ---- */
+function setFollow(on) { follow = on; $('follow').setAttribute('aria-pressed', on); }
+function zoom(f, cx, cy) {
+  const { w, h } = size(), s = Math.min(20, Math.max(.2, view.s * f));
+  if (cx == null || follow) { cx = w / 2; cy = h / 2; }
+  view.x += (cx - w / 2) * (1 / view.s - 1 / s); view.z -= (cy - h / 2) * (1 / view.s - 1 / s); view.s = s; $('tip').hidden = true; place();
+}
+$('follow').onclick = () => { const m = me(); setFollow(!follow); if (follow && m && m.level !== level) { picked = null; setLevel(m.level); } };
+$('in').onclick = () => zoom(1.4); $('out').onclick = () => zoom(1 / 1.4);
+$('level').onchange = e => { const m = me(); picked = m && m.level === e.target.value ? null : e.target.value; setFollow(!picked); setLevel(e.target.value); };
+$('q').oninput = drawList;
+for (const [k, v] of Object.entries(KINDS)) {
+  const b = el('button', { type: 'button' }, icon(k === 'service' ? 'garage' : k), v.name);
+  b.style.setProperty('--c', `var(${v.color})`); b.setAttribute('aria-pressed', v.on);
+  b.onclick = () => { v.on = !v.on; b.setAttribute('aria-pressed', v.on); drawList(); };
+  $('kinds').append(b);
+}
+const map = $('map'), fingers = new Map();
+map.addEventListener('wheel', e => { e.preventDefault(); const r = map.getBoundingClientRect(); zoom(Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+map.addEventListener('pointerdown', e => { if (e.target.closest('#tools')) return; fingers.set(e.pointerId, [e.clientX, e.clientY]); moved = false; });
+addEventListener('pointermove', e => {
+  const a = fingers.get(e.pointerId); if (!a) return;
+  const dx = e.clientX - a[0], dy = e.clientY - a[1];
+  if (!moved && Math.hypot(dx, dy) < 4) return;
+  if (fingers.size === 2) { const b = [...fingers.entries()].find(x => x[0] !== e.pointerId)[1], r = map.getBoundingClientRect(); zoom(Math.hypot(e.clientX - b[0], e.clientY - b[1]) / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), b[0] - r.left, b[1] - r.top); }
+  else { setFollow(false); view.x -= dx / view.s; view.z += dy / view.s; map.classList.add('drag'); $('tip').hidden = true; place(); }
+  moved = true; fingers.set(e.pointerId, [e.clientX, e.clientY]);
+});
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { fingers.delete(e.pointerId); map.classList.remove('drag'); setTimeout(() => moved = false); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && choice) choose(choice, false); });
+addEventListener('resize', place);
+setInterval(() => { drawPeople(); if (!document.hidden && !$('list').matches(':hover')) drawList(); else drawMarks(visible().filter(i => i.spots.length)); if (choice) drawCard(); }, 1000);
+setInterval(() => { if (!document.hidden) askProgress(); }, 10000);
+drawList(); levels(); askWays().then(askLive); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

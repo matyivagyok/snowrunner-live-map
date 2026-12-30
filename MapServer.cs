@@ -1,0 +1,562 @@
+// A map in the browser with live data, served to this computer only.
+//
+//   Probe map [port]            opens http://localhost:8765/ and keeps running until its window is closed
+//   Probe                       the same, so that a double click is enough
+//   --no-open                   do not open the browser
+//
+// Pictures and places come from the installed game's own files, positions and progress from
+// its memory (read-only). Nothing is sent anywhere.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+sealed class Place { public string Id, Icon, Text; public float X, Z; }
+
+static class MapFiles
+{
+    public const float PixelsPerMetre = 2;
+
+    public static string Folder(string exe) { return Path.GetDirectoryName(Names.PakPath(exe)); }
+
+    static byte[] ReadEntry(string pak, Func<string, bool> wanted)
+    {
+        using (var z = new ZipArchive(new FileStream(pak, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+            foreach (var e in z.Entries)
+                if (wanted(e.FullName.Replace((char)92, '/')))
+                    using (var s = e.Open())
+                    {
+                        var m = new MemoryStream((int)e.Length);
+                        s.CopyTo(m);
+                        return m.ToArray();
+                    }
+        return null;
+    }
+
+    // In the level's scene file every place is stored as
+    // float x, z, cos, sin, -1; then texts, each { ushort length with the final zero, chars, 0 }: id, small icon, icon, name.
+    public static List<Place> Places(string folder, string level)
+    {
+        var found = new Dictionary<string, Place>();
+        string pak = Path.Combine(folder, level + ".pak");
+        byte[] d = File.Exists(pak) ? ReadEntry(pak, n => n.EndsWith("data_for_ssl.bin")) : null;
+        if (d == null) return new List<Place>();
+        for (int i = 16; i + 8 < d.Length; i++)
+        {
+            if (d[i] != 0 || d[i + 1] != 0 || d[i + 2] != 0x80 || d[i + 3] != 0xBF) continue;      // -1
+            int at = i + 4;
+            string id = Text(d, ref at);
+            if (id == null || !Regex.IsMatch(id, "^[A-Za-z][A-Za-z0-9_]{3,}$") || found.ContainsKey(id)) continue;
+            float x = BitConverter.ToSingle(d, i - 16), z = BitConverter.ToSingle(d, i - 12), c = BitConverter.ToSingle(d, i - 8), s = BitConverter.ToSingle(d, i - 4);
+            if (!(Math.Abs(c * c + s * s - 1) < 0.01f && Math.Abs(x) < 3000 && Math.Abs(z) < 3000)) continue;
+            Text(d, ref at);
+            found[id] = new Place { Id = id, X = x, Z = z, Icon = Text(d, ref at) ?? "", Text = Text(d, ref at) ?? "" };
+        }
+        return found.Values.ToList();
+    }
+
+    static string Text(byte[] d, ref int at)
+    {
+        if (at + 2 > d.Length) return null;
+        int n = BitConverter.ToUInt16(d, at);
+        if (n < 1 || n > 200 || at + 2 + n > d.Length || d[at + 1 + n] != 0) return null;
+        for (int k = 0; k < n - 1; k++) if (d[at + 2 + k] < 32 || d[at + 2 + k] > 126) return null;
+        string s = Encoding.ASCII.GetString(d, at + 2, n - 1);
+        at += 2 + n;
+        return s;
+    }
+
+    // Only the flat picture, for a level that cannot be drawn in full.
+    public static byte[] Flat(string folder, string level)
+    {
+        string pak = Path.Combine(folder, "shared_textures.pak");
+        int w, h;
+        byte[] d = File.Exists(pak) ? Relief.Bc3(ReadEntry(pak, n => n.EndsWith("/" + level + "_map.pct")), out w, out h) : Relief.Bc3(null, out w, out h);
+        if (d == null) return null;
+        var up = new byte[d.Length];                      // the file starts in the south
+        for (int y = 0; y < h; y++) Buffer.BlockCopy(d, y * w * 3, up, (h - 1 - y) * w * 3, w * 3);
+        return Relief.Jpeg(up, w, h, 88);
+    }
+}
+
+// Draws the pictures of a level: the whole map (2 pixels per metre, z = 0) and square tiles
+// with 4, 8 or 16 pixels per metre when somebody looks closer. The coarse ones stay on disk.
+sealed class Pictures
+{
+    public const int TilePixels = 512;
+    const string Style = "b1";                            // change it when the drawing changes
+
+    readonly string folder, cache;
+    readonly object loading = new object(), deciding = new object();
+    readonly Dictionary<string, object> whole = new Dictionary<string, object>();
+    readonly SemaphoreSlim pens = new SemaphoreSlim(Math.Max(2, Environment.ProcessorCount / 4));
+    readonly Timer tidy;
+    string loaded;
+    Relief relief;
+    DateTime used;
+
+    public Pictures(string folder, string cache)
+    {
+        this.folder = folder; this.cache = cache;
+        // A loaded level takes about 250 MB; give it back when nobody has looked closer for a while.
+        tidy = new Timer(o => { lock (loading) if (relief != null && DateTime.UtcNow - used > TimeSpan.FromMinutes(2)) { relief = null; loaded = null; GC.Collect(); } }, null, 30000, 30000);
+    }
+
+    public string Version(string level)
+    {
+        long time = 0;
+        foreach (string f in new[] { level + ".pak", "shared_textures.pak" }) if (File.Exists(Path.Combine(folder, f))) time = Math.Max(time, new FileInfo(Path.Combine(folder, f)).LastWriteTimeUtc.Ticks);
+        return Style + "-" + time;
+    }
+
+    Relief Level(string level, string dir)
+    {
+        lock (loading)
+        {
+            if (loaded != dir) { relief = null; GC.Collect(); relief = Relief.Load(folder, level); loaded = dir; }
+            used = DateTime.UtcNow;
+            return relief;
+        }
+    }
+
+    public byte[] Get(string level, int z, int x, int y)
+    {
+        string dir = Path.Combine(cache, level + "-" + Version(level)), file = Path.Combine(dir, z == 0 ? "map.jpg" : z + "-" + x + "-" + y + ".jpg");
+        if (File.Exists(file)) return File.ReadAllBytes(file);
+        byte[] jpg = null;
+        if (z == 0)
+        {
+            object one;
+            lock (deciding) if (!whole.TryGetValue(dir, out one)) whole[dir] = one = new object();
+            lock (one)                                    // two pages may ask at the same time
+            {
+                if (File.Exists(file)) return File.ReadAllBytes(file);
+                Directory.CreateDirectory(cache);
+                foreach (string old in Directory.GetDirectories(cache, level + "-*")) if (old != dir && Regex.IsMatch(Path.GetFileName(old), "^" + level + "-[a-z][0-9]+-[0-9]+$")) Directory.Delete(old, true);
+                var r = Level(level, dir);
+                int w, h;
+                jpg = r == null ? MapFiles.Flat(folder, level) : Relief.Jpeg(r.Whole(MapFiles.PixelsPerMetre, out w, out h), w, h, 88);
+                if (jpg != null) Write(file, jpg);
+                return jpg;
+            }
+        }
+        pens.Wait();
+        try
+        {
+            var r = Level(level, dir);
+            if (r == null) return null;
+            float side = (float)TilePixels / z, left = x * side, top = y * side;
+            int w = Math.Min(TilePixels, (int)((r.Width / MapFiles.PixelsPerMetre - left) * z)), h = Math.Min(TilePixels, (int)((r.Height / MapFiles.PixelsPerMetre - top) * z));
+            if (w <= 0 || h <= 0) return null;
+            jpg = Relief.Jpeg(r.Draw(left, top, w, h, z), w, h, 88);
+        }
+        finally { pens.Release(); }
+        if (z <= 8) Write(file, jpg);
+        return jpg;
+    }
+
+    static void Write(string file, byte[] data)
+    {
+        string part = file + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllBytes(part, data);
+            if (File.Exists(file)) File.Delete(part); else File.Move(part, file);
+        }
+        catch (IOException) { try { File.Delete(part); } catch (IOException) { } }        // drawn all the same, only not kept
+    }
+}
+
+// Watches the game in the background and always has the last known state ready.
+sealed class LiveFeed
+{
+    readonly Tracker tracker;
+    readonly object gate = new object();
+    List<Vehicle> vehicles = new List<Vehicle>();
+    List<Player> players = new List<Player>();
+    Dictionary<string, float[][]> routes = new Dictionary<string, float[][]>();
+    LiveState progress;
+    DateTime progressAt;
+    string error = "Connecting to the game...";
+    int version;
+
+    public LiveFeed(Tracker tracker) { this.tracker = tracker; }
+
+    public void Start()
+    {
+        var t = new Thread(Loop) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
+        t.Start();
+    }
+
+    void Loop()
+    {
+        while (true)
+        {
+            try { tracker.WithGame(r => { Watch(r); return 0; }); }
+            catch (Exception e) { lock (gate) { error = e.Message; vehicles = new List<Vehicle>(); players = new List<Player>(); } }
+            Thread.Sleep(2000);
+        }
+    }
+
+    /* ---- how much to do: a lot while somebody looks, little otherwise ---- */
+    DateTime looked = DateTime.UtcNow, asked = DateTime.UtcNow;       // last request from a visible page, from any page
+
+    public void Touch(bool visible) { asked = DateTime.UtcNow; if (visible) looked = asked; }
+
+    bool Looking { get { return DateTime.UtcNow - looked < TimeSpan.FromSeconds(4); } }
+
+    // The way of each player on every level, kept here so that nothing is missing after the page was hidden.
+    // A null in it is a jump: back to the garage, or into a truck somewhere else.
+    sealed class Way { public string Name, Level; public List<float[]> Path = new List<float[]>(); }
+    readonly Dictionary<string, Way> ways = new Dictionary<string, Way>();
+    const int Longest = 8000;
+
+    void Walk(List<Player> p)
+    {
+        lock (ways)
+            foreach (var x in p)
+            {
+                if (x.In == null) continue;
+                Way w;
+                string key = x.Name + "|" + x.Level;
+                if (!ways.TryGetValue(key, out w)) ways[key] = w = new Way { Name = x.Name, Level = x.Level };
+                var last = w.Path.Count == 0 ? null : w.Path[w.Path.Count - 1];
+                double step = last == null ? 1e9 : Math.Sqrt((x.In.X - last[0]) * (x.In.X - last[0]) + (x.In.Z - last[1]) * (x.In.Z - last[1]));
+                if (step <= 3) continue;
+                if (step > 80 && last != null) w.Path.Add(null);
+                w.Path.Add(new[] { (float)Math.Round(x.In.X, 1), (float)Math.Round(x.In.Z, 1) });
+                if (w.Path.Count > Longest) w.Path.RemoveRange(0, Longest / 10);
+            }
+    }
+
+    public object Ways() { lock (ways) return ways.Values.Select(w => new Dictionary<string, object> { { "name", w.Name }, { "level", w.Level }, { "path", w.Path.ToArray() } }).ToArray(); }
+
+    void Watch(LiveReader r)
+    {
+        bool stop = false;
+        int lostNow = 1;
+        var search = new AutoResetEvent(true);
+        // Searching has a thread of its own and never holds up the positions. Usually it reads only the
+        // places where things were before; a full search is for the start, for changes, and now and then.
+        var find = new Thread(() =>
+        {
+            DateTime full = DateTime.MinValue, read = DateTime.MinValue;
+            string levels = "";
+            while (!stop)
+            {
+                search.WaitOne(Looking ? 5000 : 20000);
+                if (stop) break;
+                bool lost = Interlocked.Exchange(ref lostNow, 0) != 0, looking = Looking;
+                if (!lost && !looking && DateTime.UtcNow - asked > TimeSpan.FromMinutes(3)) continue;       // no page is open
+                try
+                {
+                    int before;
+                    lock (gate) before = vehicles.Count;
+                    bool all = DateTime.UtcNow - full > TimeSpan.FromSeconds(looking ? 90 : 300);
+                    var v = new List<Vehicle>();
+                    var p = new List<Player>();
+                    var found = r.Search(all);
+                    r.FindVehicles(found, v, p);
+                    string where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
+                    if (!all && (v.Count < before || v.Count == 0 || where != levels || p.Any(x => x.In == null)) && DateTime.UtcNow - full > TimeSpan.FromSeconds(6))
+                    {
+                        all = true; v.Clear(); p.Clear();
+                        found = r.Search(true);
+                        r.FindVehicles(found, v, p);
+                        where = string.Join(",", p.Select(x => x.Name + x.Level).OrderBy(x => x).ToArray());
+                    }
+                    if (all) full = DateTime.UtcNow;
+                    r.FindRoutes(found);
+                    var ways = r.Routes();
+                    bool fresh = where != levels;
+                    levels = where;
+                    lock (gate)
+                    {
+                        vehicles = v; players = p; routes = ways;
+                        error = v.Count == 0 ? "The game is running, but no map is loaded." : p.Count == 0 ? "No player entry found." : null;
+                    }
+                    if (all || fresh || looking && DateTime.UtcNow - read > TimeSpan.FromSeconds(9))
+                    {
+                        var s = r.Read(found, tracker.SavesDir);
+                        LiveState old;
+                        lock (gate) old = progress;
+                        bool good = s.FinishedFound && s.ActiveFound && s.TowersFound;
+                        // A quick search that finds less than before missed something: keep the old state until the next full one.
+                        if (good || all && (s.FinishedFound || s.ActiveFound || s.TowersFound)) { lock (gate) { progress = s; progressAt = DateTime.UtcNow; version++; } }
+                        else if (old != null) full = DateTime.MinValue;
+                        read = DateTime.UtcNow;
+                    }
+                }
+                catch (Exception e) { lock (gate) error = e.Message; }
+                Thread.Sleep(1000);
+            }
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
+        find.Start();
+        try
+        {
+            for (int tick = 0; r.Alive(); tick++)
+            {
+                List<Vehicle> v; List<Player> p;
+                bool looking = Looking;
+                lock (gate) { v = vehicles; p = players; }
+                bool lost = p.Any(x => x.In != null && !r.Update(x.In));
+                if (looking && tick % 5 == 0) foreach (var x in v) lost |= !r.Update(x);
+                if (lost) { Interlocked.Exchange(ref lostNow, 1); search.Set(); }
+                Walk(p);
+                if (looking && tick % 5 == 0) { var ways = r.Routes(); lock (gate) routes = ways; }
+                Thread.Sleep(looking ? 200 : 700);
+            }
+        }
+        finally { stop = true; search.Set(); find.Join(15000); }
+    }
+
+    public Dictionary<string, object> Positions(GameData data)
+    {
+        lock (gate)
+        {
+            string me = Tracker.Me();
+            return new Dictionary<string, object> {
+                { "error", error }, { "version", version }, { "routes", routes },
+                { "players", players.Select(p => new Dictionary<string, object> {
+                    { "name", p.Name }, { "me", p.Name == me || players.Count == 1 }, { "host", p.Host }, { "level", p.Level }, { "map", data == null ? p.Level : data.Map(p.Level) },
+                    { "vehicle", data == null ? p.Type : data.Vehicle(p.Type) }, { "id", p.Guid },
+                    { "x", p.In == null ? (object)null : p.In.X }, { "z", p.In == null ? (object)null : p.In.Z }, { "y", p.In == null ? (object)null : p.In.Y } }).ToArray() },
+                { "vehicles", vehicles.Where(v => players.All(p => p.In == null || p.In.Guid != v.Guid)).Select(v => new Dictionary<string, object> {
+                    { "id", v.Guid }, { "type", v.Type }, { "name", data == null ? v.Type : data.Vehicle(v.Type) }, { "x", v.X }, { "z", v.Z } }).ToArray() } };
+        }
+    }
+
+    public LiveState Progress(out int number, out DateTime at) { lock (gate) { number = version; at = progressAt; return progress; } }
+}
+
+sealed class MapServer
+{
+    readonly Tracker tracker;
+    readonly LiveFeed feed;
+    readonly string dataDir;
+    readonly Dictionary<string, List<Place>> places = new Dictionary<string, List<Place>>();
+    Pictures pictures;
+    Pictures Drawn { get { lock (places) return pictures ?? (pictures = new Pictures(MapFiles.Folder(tracker.Exe), Path.Combine(dataDir, "maps"))); } }
+
+    MapServer(Tracker tracker, string dataDir) { this.tracker = tracker; this.dataDir = dataDir; feed = new LiveFeed(tracker); }
+
+    public static int Run(Tracker tracker, string dataDir, int port, bool open)
+    {
+        // Started twice: show the map that is already running.
+        string first = "http://localhost:" + port + "/";
+        if (Running(first))
+        {
+            Console.WriteLine("A térkép már fut: " + first);
+            if (open) Show(first);
+            return 0;
+        }
+        HttpListener web = null;
+        for (int p = port; web == null && p < port + 10; p++)
+        {
+            var l = new HttpListener();
+            l.Prefixes.Add("http://localhost:" + p + "/");       // this computer only
+            try { l.Start(); web = l; port = p; } catch (HttpListenerException) { l.Close(); }
+        }
+        if (web == null) { Console.WriteLine("HIBA: a " + port + "-" + (port + 9) + " kapuk mind foglaltak. Zárj be néhány programot, és indítsd újra."); Hold(); return 2; }
+        var server = new MapServer(tracker, dataDir);
+        server.feed.Start();
+        string url = "http://localhost:" + port + "/";
+        try { Console.Title = "SnowRunner élő térkép"; } catch (IOException) { }
+        Console.WriteLine();
+        Console.WriteLine("  SnowRunner élő térkép");
+        Console.WriteLine();
+        Console.WriteLine("  A térkép itt van:  " + url);
+        Console.WriteLine("  Indítsd el a játékot, és tölts be egy pályát. A térkép magától megtalálja.");
+        Console.WriteLine();
+        Console.WriteLine("  Ezt az ablakot hagyd nyitva. Ha bezárod, a térkép leáll.");
+        Console.WriteLine("  A program csak olvassa a játékot, és semmit nem küld az internetre.");
+        Console.WriteLine();
+        if (open) Show(url);
+        while (true)
+        {
+            var c = web.GetContext();
+            ThreadPool.QueueUserWorkItem(x =>
+            {
+                try { server.Answer(c); }
+                catch (HttpListenerException) { }                 // the browser went away
+                catch (Exception e)
+                {
+                    try { Send(c, 500, "application/json", Encoding.UTF8.GetBytes(Json(new Dictionary<string, object> { { "error", e.Message } })), false); }
+                    catch (Exception) { }
+                }
+            });
+        }
+    }
+
+    static void Show(string url)
+    {
+        try { Process.Start(url); }
+        catch (Exception) { Console.WriteLine("  Nem tudtam megnyitni a böngészőt. Másold be ezt a címet: " + url); }
+    }
+
+    static bool Running(string url)
+    {
+        try
+        {
+            var q = (HttpWebRequest)WebRequest.Create(url + "api/live?away=1");
+            q.Timeout = 1500;
+            q.Proxy = null;
+            using (var a = new StreamReader(q.GetResponse().GetResponseStream())) return a.ReadToEnd().Contains("\"players\"");
+        }
+        catch (WebException) { return false; }
+    }
+
+    [DllImport("kernel32.dll")] static extern uint GetConsoleProcessList(uint[] ids, uint count);
+
+    // After a double click the window belongs to this program alone and would close before anybody can read it.
+    static void Hold()
+    {
+        if (GetConsoleProcessList(new uint[2], 2) != 1) return;
+        Console.WriteLine("Nyomj Entert a bezáráshoz.");
+        Console.ReadLine();
+    }
+
+    static string Json(object o) { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(o); }
+
+    static void Send(HttpListenerContext c, int status, string type, byte[] body, bool keep)
+    {
+        c.Response.StatusCode = status;
+        c.Response.ContentType = type;
+        c.Response.Headers["Cache-Control"] = keep ? "max-age=86400" : "no-store";
+        c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        c.Response.ContentLength64 = body.Length;
+        c.Response.OutputStream.Write(body, 0, body.Length);
+        c.Response.Close();
+    }
+
+    void Answer(HttpListenerContext c)
+    {
+        string path = c.Request.Url.AbsolutePath, level = c.Request.QueryString["level"] ?? "";
+        // Windows only checks the name in the request, and anyone on the network can write "localhost" there.
+        if (!IPAddress.IsLoopback(c.Request.RemoteEndPoint.Address)) { Send(c, 403, "text/plain", new byte[0], false); return; }
+        if (c.Request.HttpMethod != "GET") { Send(c, 405, "text/plain", new byte[0], false); return; }
+        if (level != "" && !Regex.IsMatch(level, "^level_[a-z0-9_]{1,40}$")) { Send(c, 400, "text/plain", new byte[0], false); return; }
+        if (path == "/")
+        {
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("map.html"))
+            {
+                var m = new MemoryStream();
+                s.CopyTo(m);
+                Send(c, 200, "text/html; charset=utf-8", m.ToArray(), false);
+            }
+            return;
+        }
+        object reply = null;
+        if (path.StartsWith("/api/")) feed.Touch(c.Request.QueryString["away"] == null);
+        if (path == "/api/live") reply = feed.Positions(tracker.Data);
+        else if (path == "/api/ways") reply = feed.Ways();
+        else if (tracker.Data == null) reply = new Dictionary<string, object> { { "waiting", true } };
+        else if (path == "/api/levels") reply = tracker.Data.Levels.Select(l => new Dictionary<string, object> { { "level", l }, { "name", tracker.Data.Map(l) }, { "region", tracker.Data.Region(l) } }).ToArray();
+        else if (path == "/api/map" && level != "") reply = Map(level);
+        else if (path == "/api/progress" && level != "") reply = Progress(level);
+        else if ((path == "/picture" || path == "/tile") && level != "" && tracker.Data.Levels.Contains(level))
+        {
+            int x = 0, y = 0, z = 0;
+            if (path == "/tile" && !(int.TryParse(c.Request.QueryString["x"], out x) && int.TryParse(c.Request.QueryString["y"], out y) && int.TryParse(c.Request.QueryString["z"], out z) && (z == 4 || z == 8 || z == 16) && x >= 0 && y >= 0 && x < 1000 && y < 1000)) { Send(c, 400, "text/plain", new byte[0], false); return; }
+            byte[] jpg = Drawn.Get(level, z, x, y);
+            if (jpg == null) Send(c, 404, "text/plain", new byte[0], false); else Send(c, 200, "image/jpeg", jpg, true);
+            return;
+        }
+        if (reply == null) { Send(c, 404, "text/plain", new byte[0], false); return; }
+        Send(c, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(Json(reply)), false);
+    }
+
+    List<Place> PlacesOf(string level)
+    {
+        lock (places)
+        {
+            List<Place> p;
+            if (!places.TryGetValue(level, out p)) places[level] = p = MapFiles.Places(MapFiles.Folder(tracker.Exe), level);
+            return p;
+        }
+    }
+
+    static string Kind(Place p, ZoneInfo z)
+    {
+        var has = z == null ? new List<string>() : z.Properties;
+        if (has.Contains("Watchpoint")) return "tower";
+        if (has.Contains("GarageEntrance") || p.Icon.StartsWith("garage") && p.Id.Contains("ENTER")) return "garage";
+        if (has.Contains("FuelStation")) return "fuel";
+        if (has.Contains("TrailerAttach")) return "trailers";
+        if (has.Contains("ResupplyRepairParts") || has.Contains("AutoRepairAndRestore")) return "repair";
+        if (has.Contains("UpgradesGiver")) return "upgrade";
+        if (has.Contains("Gateway")) return "gateway";
+        if (has.Contains("WaterStation")) return "water";
+        if (has.Contains("CargoLoading") || has.Contains("CargoLoadingAllCargo") || has.Contains("StorehouseCraft")) return "cargo";
+        return "";
+    }
+
+    // Everything that does not change while playing.
+    object Map(string level)
+    {
+        var data = tracker.Data;
+        string map = GameData.Short(level);
+        var spots = PlacesOf(level);
+        var at = spots.ToDictionary(p => p.Id);
+        return new Dictionary<string, object> {
+            { "level", level }, { "name", data.Map(level) }, { "region", data.Region(level) }, { "pixelsPerMetre", MapFiles.PixelsPerMetre }, { "tilePixels", Pictures.TilePixels }, { "picture", Drawn.Version(level) },
+            { "places", spots.Select(p => {
+                ZoneInfo z;
+                data.Zones.TryGetValue(p.Id, out z);
+                string kind = Kind(p, z);
+                return new Dictionary<string, object> { { "id", p.Id }, { "kind", kind }, { "x", p.X }, { "z", p.Z },
+                    { "name", data.Text(p.Id) ?? data.Text(p.Text) ?? "" },
+                    { "cargo", z == null ? new string[0] : z.Cargo.Select(data.Cargo).Distinct().ToArray() },
+                    { "to", z == null || z.Link == null ? null : data.Map(z.Link) },
+                    { "upgrades", z == null ? new object[0] : z.Upgrades.Select(u => { UpgradeInfo i; data.Upgrades.TryGetValue(u, out i); return (object)new Dictionary<string, object> {
+                        { "id", u }, { "title", i == null ? null : i.Title }, { "about", i == null ? null : i.About }, { "trucks", (i == null ? new List<string>() : i.Trucks).Select(t => new Dictionary<string, object> { { "type", t }, { "name", data.Vehicle(t) } }).ToArray() } }; }).ToArray() } };
+            }).ToArray() },
+            { "tasks", data.Tasks.Values.Where(t => t.Map == map).Select(t => new Dictionary<string, object> {
+                { "id", t.Id }, { "title", t.Title }, { "kind", t.Kind }, { "money", t.Money }, { "xp", t.Xp }, { "steps", t.Steps.Select(x => x.Trim()).ToArray() },
+                { "giver", t.Giver != null && at.ContainsKey(t.Giver) ? t.Giver : null }, { "zones", t.Zones.Where(at.ContainsKey).Distinct().ToArray() } }).ToArray() } };
+    }
+
+    object Progress(string level)
+    {
+        int number; DateTime when;
+        var s = feed.Progress(out number, out when);
+        if (s == null) return new Dictionary<string, object> { { "waiting", true } };
+        var data = tracker.Data;
+        string map = GameData.Short(level);
+        SortedDictionary<string, bool> towers; Dictionary<string, int> upgrades;
+        s.Towers.TryGetValue(level, out towers);
+        s.Upgrades.TryGetValue(level, out upgrades);
+        var states = new Dictionary<string, object>();
+        foreach (var t in data.Tasks.Values.Where(t => t.Map == map))
+        {
+            ActiveTask a;
+            s.Active.TryGetValue(t.Id, out a);
+            var one = new Dictionary<string, object> { { "state", s.Finished.Contains(t.Id) ? "finished" : a != null ? "active" : tracker.Available(t, s) ? "available" : "locked" } };
+            if (a != null)
+                one["parts"] = a.Cargo.Select(c => Part("cargo", data.Cargo(c.Type), c.Done, c.Needed, c.Zones))
+                    .Concat(a.Visits.Select(v => Part("visit", null, v.Value ? 1 : 0, 1, new[] { v.Key })))
+                    .Concat(a.Trucks.Select(v => { string[] p = v.Key.Split(new[] { " -> " }, StringSplitOptions.None); return Part("vehicle", p[0], v.Value ? 1 : 0, 1, p[1].Split(new[] { ", " }, StringSplitOptions.None)); })).ToArray();
+            else if ((string)one["state"] == "locked") one["first"] = t.Blockers.Where(b => !s.Finished.Contains(b)).Select(b => { TaskInfo x; return data.Tasks.TryGetValue(b, out x) ? x.Title : b; }).ToArray();
+            states[t.Id] = one;
+        }
+        return new Dictionary<string, object> { { "version", number }, { "age", (int)(DateTime.UtcNow - when).TotalSeconds }, { "tasks", states }, { "owned", s.OwnedTrucks.ToArray() },
+            { "towers", towers == null ? null : towers.ToDictionary(t => t.Key, t => t.Value) },
+            { "upgrades", upgrades == null ? null : upgrades.ToDictionary(t => t.Key, t => t.Value == 2) } };
+    }
+
+    Dictionary<string, object> Part(string kind, string name, int done, int needed, IEnumerable<string> zones)
+    {
+        return new Dictionary<string, object> { { "kind", kind }, { "name", name }, { "done", done }, { "needed", needed }, { "zones", zones.ToArray() },
+            { "to", string.Join(" / ", zones.Select(z => tracker.Data.Text(z) ?? "").Where(z => z != "").Distinct().ToArray()) } };
+    }
+}

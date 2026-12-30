@@ -1,0 +1,9 @@
+# built from the sources
+*.exe
+csomag/
+
+# made while running: pictures and names from the game's own files, memory snapshots, own progress
+maps/
+snaps/
+names.cache
+last-progress.txt
