@@ -10,6 +10,14 @@ Nothing is sent to the internet, and the page can only be opened from the same c
 The page is in English and Hungarian: it follows your browser, and there is a switch at the bottom right.
 Names of places, tasks and trucks are the English ones from the game.
 
+![Two players on Imandra, with the planned route in white and the way driven in each player's colour](docs/1-co-op-route-trail.jpg)
+
+| An open task: what is still missing and where to get it | An upgrade: what it does and which truck it fits |
+|---|---|
+| ![An open task with one of two metal beams delivered](docs/2-task-missing-cargo.jpg) | ![The card of an active suspension upgrade](docs/3-upgrade.jpg) |
+
+The map, places and tasks in the pictures are the real ones from the game; the players and their progress are an example.
+
 ## Use
 
 You need Windows 10 or 11 and the Steam version of the game.
@@ -26,7 +34,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 Then start `Probe.exe` (the same program). It opens <http://localhost:8765/>. Start the game and load a map; the page finds it by itself.
 Keep the black window open, closing it stops the map.
 
-Map pictures are drawn from the game files you have installed. None of them are in this repository.
+Map pictures are drawn from the game files you have installed. They are not in this repository, apart from what the screenshots above show.
 
 ### If something is wrong
 
