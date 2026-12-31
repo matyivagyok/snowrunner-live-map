@@ -36,6 +36,21 @@ Map pictures are drawn from the game files you have installed. None of them are 
   start the program from a command line with `--name "Your name"`.
 - **Updating:** close the old black window first, and unpack the new version into a new folder.
 
+### Ask an AI assistant
+
+While the map runs, an assistant that speaks MCP can read your progress, the open tasks and where everybody is.
+The address is `http://localhost:8765/mcp`; the black window shows it too. It is read-only, and only programs on the same computer can reach it.
+
+Google Antigravity, in its `mcp_config.json` (agent panel, "..." > MCP Servers > Manage MCP Servers > View raw config):
+
+```json
+{ "mcpServers": { "snowrunner": { "serverUrl": "http://localhost:8765/mcp" } } }
+```
+
+Claude Code: `claude mcp add --transport http snowrunner http://localhost:8765/mcp`
+
+An assistant that can only start programs by itself can run `LiveRunner.exe mcp` instead; then the map need not run.
+
 ## Other commands
 
 | Command | What it does |
@@ -44,7 +59,7 @@ Map pictures are drawn from the game files you have installed. None of them are 
 | `Probe tasks` | tasks and their state |
 | `Probe live` | progress of the running game |
 | `Probe version` | the version, also shown at the bottom of the page |
-| `Probe mcp` | MCP server over stdin/stdout, so that an AI assistant can read your progress |
+| `Probe mcp` | MCP server over stdin/stdout, for assistants that start it themselves |
 
 ## Tests
 
@@ -52,8 +67,8 @@ Map pictures are drawn from the game files you have installed. None of them are 
 
 ## Limits
 
-- Tried with the real game on one PC only: in single player and as a co-op guest with one partner. Four players at once were
-  tried only with the stand-in game of the tests. Hosting and other PCs are not well tested.
+- Tried with the real game on two PCs only: in single player and in co-op with two players. Four players at once were
+  tried only with the stand-in game of the tests. Hosting is little tested.
 - Made for the Steam version. Copies from other shops may work, but nobody has tried them.
 - A game update can change the memory layout and break it until the program is adapted.
 - Only your own planned route is shown: the game does not send the routes of the others.

@@ -163,6 +163,21 @@ try {
         $ways = $wc.DownloadString("$u/api/ways"); $lv2 = $wc.DownloadString("$u/api/live") | ConvertFrom-Json
         Send-Line 'leave'
         for ($i = 0; $i -lt 50; $i++) { Start-Sleep -Milliseconds 300; $lv3 = $wc.DownloadString("$u/api/live") | ConvertFrom-Json; if ($lv3.players | Where-Object garage) { break } }
+        # MCP over HTTP, at the running map; Anna is in the garage by now
+        function Ask-Http($body, $type = 'application/json', $origin = $null, $method = 'POST') {
+            $q = [Net.HttpWebRequest]::Create("$u/mcp"); $q.Method = $method; $q.Timeout = 40000; $q.Proxy = $null
+            if ($origin) { $q.Headers['Origin'] = $origin }
+            if ($method -eq 'POST') { $q.ContentType = $type; $b = [Text.Encoding]::UTF8.GetBytes($body); $s = $q.GetRequestStream(); $s.Write($b, 0, $b.Length); $s.Close() }
+            try { $a = $q.GetResponse() } catch [Net.WebException] { $a = $_.Exception.Response; if (-not $a) { throw } }
+            $t = (New-Object IO.StreamReader $a.GetResponseStream()).ReadToEnd(); $a.Close()
+            [pscustomobject]@{ status = [int]$a.StatusCode; text = $t; json = $(if ($t) { $t | ConvertFrom-Json }) }
+        }
+        $h = @((Ask-Http '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'), (Ask-Http '{"jsonrpc":"2.0","method":"notifications/initialized"}'),
+            (Ask-Http '{"jsonrpc":"2.0","id":"two","method":"tools/list"}'), (Ask-Http 'this is no json'), (Ask-Http '' -method GET))
+        $hp = (Ask-Http (New-Call 4 'progress' @{ place = 'Michigan' })).json.result; $ht = (Ask-Http (New-Call 5 'tasks' @{ status = 'available'; place = 'smithville' })).json.result; $hw = (Ask-Http (New-Call 6 'where' @{})).json.result
+        $call = New-Call 7 'where' @{}
+        $shut = @((Ask-Http $call -origin 'https://evil.example').status, (Ask-Http $call -origin 'null').status, (Ask-Http $call -type 'text/plain').status, (Ask-Http ('x' * 1100000)).status) -join ','
+        $own = (Ask-Http '{"jsonrpc":"2.0","id":8,"method":"ping"}' -origin $u).status
         $mp = $wc.DownloadString("$u/api/map?level=level_us_01_02") | ConvertFrom-Json
         $page = $wc.DownloadString("$u/")
         Add-Type -AssemblyName System.Drawing
@@ -194,6 +209,31 @@ try {
         $q.StandardInput.WriteLine('apart'); [void]$q.StandardOutput.ReadLine()
         $web = Start-Process $out "map 8822 --no-open --name Anna --pid $($q.Id) --data `"$dir`"" -PassThru -WindowStyle Hidden
         for ($i = 0; $i -lt 64; $i++) { Start-Sleep -Milliseconds 250; try { $apart = $wc4.DownloadString('http://localhost:8822/api/live') | ConvertFrom-Json } catch { } }
+    } finally { if ($web -and -not $web.HasExited) { $web.Kill(); $web.WaitForExit() }; $q.Kill(); $q.WaitForExit() }
+    # A map without anybody in a truck, watched for a while; then somebody gets in
+    $q = [Diagnostics.Process]::Start($psi); [void]$q.StandardOutput.ReadLine(); $web = $null
+    try {
+        $q.StandardInput.WriteLine('parked'); [void]$q.StandardOutput.ReadLine()
+        $web = Start-Process $out "map 8833 --no-open --name Anna --pid $($q.Id) --data `"$dir`"" -PassThru -WindowStyle Hidden
+        for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 250; try { $empty = $wc4.DownloadString('http://localhost:8833/api/live') | ConvertFrom-Json; if ($empty.vehicles.Count) { break } } catch { } }
+        $q.StandardInput.WriteLine('enter'); [void]$q.StandardOutput.ReadLine(); $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($clock.Elapsed.TotalSeconds -lt 120) { Start-Sleep -Milliseconds 250; $late = $wc4.DownloadString('http://localhost:8833/api/live') | ConvertFrom-Json; if ($late.players.Count) { break } }
+        $lateAfter = $clock.Elapsed.TotalSeconds; "Seen in a truck after $([Math]::Round($lateAfter)) s"
+    } finally { if ($web -and -not $web.HasExited) { $web.Kill(); $web.WaitForExit() }; $q.Kill(); $q.WaitForExit() }
+    # Two trucks of the same kind and an old entry that puts Bela into Anna's; then Anna's entry moves right after
+    # a full search, while somebody switches to the page
+    $q = [Diagnostics.Process]::Start($psi); [void]$q.StandardOutput.ReadLine(); $web = $null
+    try {
+        foreach ($x in 'stale', 'twins') { $q.StandardInput.WriteLine($x); [void]$q.StandardOutput.ReadLine() }
+        $web = Start-Process $out "map 8844 --no-open --name Anna --pid $($q.Id) --data `"$dir`"" -PassThru -WindowStyle Hidden
+        function Get-Places($away = '') { $l = $wc4.DownloadString("http://localhost:8844/api/live$away") | ConvertFrom-Json; $script:full = $l.searches; ($l.players | Sort-Object name | ForEach-Object { "$($_.name) $($_.x)" }) -join ', ' }
+        for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 250; try { $twins = Get-Places; if ($twins) { break } } catch { } }
+        $seen = @{}; $n = $full; $q.StandardInput.WriteLine('move'); [void]$q.StandardOutput.ReadLine(); $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($full -eq $n -and $clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 100; $seen[(Get-Places)] = 1 }
+        $n = $full; $q.StandardInput.WriteLine('move'); [void]$q.StandardOutput.ReadLine(); $clock.Restart()
+        while ($clock.Elapsed.TotalSeconds -lt 4.4) { Start-Sleep -Milliseconds 100; $seen[(Get-Places '?away=1')] = 1 }
+        while ($clock.Elapsed.TotalSeconds -lt 18) { Start-Sleep -Milliseconds 100; $seen[(Get-Places)] = 1 }
+        $fulls = $full - $n; "Two alike: start $twins; seen $($seen.Keys -join " | "); full searches $fulls"
     } finally { if ($web -and -not $web.HasExited) { $web.Kill(); $web.WaitForExit() }; $q.Kill(); $q.WaitForExit() }
     Send-Line 'delivered'
     $m2 = @(Ask-Mcp (New-Call 8 'progress' @{ place = 'Michigan' })); $news = $m2[0].result.content[0].text -replace "`r", ''
@@ -257,6 +297,14 @@ try {
         'map: four players at once'        = $four.players.Count -eq 4 -and @($four.players | Where-Object me).Count -eq 1 -and ($four.players | Where-Object me).name -eq 'Anna' -and @($four.players | Where-Object { $null -eq $_.x }).Count -eq 0 -and $four.vehicles.Count -eq 1 -and (@($four.players | ForEach-Object z | Sort-Object) -join ',') -eq '10,30,50,70'
         'map: partner on another map'      = $apart.players.Count -eq 2 -and ($apart.players | Where-Object me).level -eq 'level_us_01_02' -and ($apart.players | Where-Object name -eq 'Bela').level -eq 'level_us_01_01' -and $null -eq ($apart.players | Where-Object name -eq 'Bela').x
         'map: and no endless searching'    = $apart.searches -ge 1 -and $apart.searches -le 2
+        'map: getting in is seen soon'     = $empty.vehicles.Count -eq 4 -and $empty.players.Count -eq 0 -and $empty.error -match 'No player' -and $late.players[0].name -eq 'Anna' -and $late.players[0].x -eq 80 -and $lateAfter -lt 30
+        'mcp over http: handshake'          = $h[0].status -eq 200 -and $h[0].json.result.serverInfo.name -eq 'snowrunner' -and $h[1].status -eq 202 -and $h[1].text -eq '' -and $h[2].json.id -eq 'two' -and $h[2].json.result.tools.Count -eq 3
+        'mcp over http: bad input'          = $h[3].status -eq 400 -and $h[3].json.error.code -eq -32700 -and $h[4].status -eq 405
+        'mcp over http: progress and tasks' = -not $hp.isError -and $hp.content[0].text -match 'Hungry Workers \[US_01_02_FOOD_TSK\]: Consumables 1/3 to Drilling Site' -and -not $ht.isError -and $ht.content[0].text -match 'Smithville Dam, Michigan, active, reward 5600 money'
+        'mcp over http: where, in garage'   = -not $hw.isError -and $hw.content[0].text -match 'You \(Anna\): in the garage' -and $hw.content[0].text -match 'Player Bela, host, Smithville Dam, test_truck: x 130, z 200'
+        'mcp over http: closed to websites' = $shut -eq '403,403,415,413' -and $own -eq 200
+        'map: nobody in the wrong truck'    = $twins -eq 'Anna 40, Bela 80'
+        'map: nobody vanishes for a while'  = ($seen.Keys -join ' | ') -eq 'Anna 40, Bela 80' -and $fulls -ge 1 -and $fulls -le 3
         'map: names in any alphabet'        = -not (Compare-Object $who @($four.players | ForEach-Object name))
         'map: second start, two languages' = $again3 -match 'already running' -and $again4 -notmatch 'already running' -and $again4 -match '8811'
         'map: both languages are complete' = $words.en -gt 50 -and $words.same -and -not $words.stray

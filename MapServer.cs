@@ -272,7 +272,7 @@ sealed class LiveFeed
         while (true)
         {
             try { tracker.WithGame(r => { Watch(r); return 0; }); }
-            catch (Exception e) { lock (gate) { error = e.Message; vehicles = new List<Vehicle>(); players = new List<Player>(); } }
+            catch (Exception e) { lock (gate) { off = true; error = e.Message; vehicles = new List<Vehicle>(); players = new List<Player>(); } }
             Thread.Sleep(2000);
         }
     }
@@ -280,7 +280,16 @@ sealed class LiveFeed
     /* ---- how much to do: a lot while somebody looks, little otherwise ---- */
     DateTime looked = DateTime.UtcNow, asked = DateTime.UtcNow;       // last request from a visible page, from any page
 
-    public void Touch(bool visible) { asked = DateTime.UtcNow; if (visible) looked = asked; }
+    readonly AutoResetEvent search = new AutoResetEvent(true);        // look for things now
+
+    public void Touch(bool visible)
+    {
+        asked = DateTime.UtcNow;
+        if (!visible) return;
+        bool back = !Looking;
+        looked = asked;
+        if (back) search.Set();                           // somebody switched to the page: do not let them wait
+    }
 
     bool Looking { get { return DateTime.UtcNow - looked < TimeSpan.FromSeconds(4); } }
 
@@ -312,7 +321,63 @@ sealed class LiveFeed
 
     // Changes when somebody comes, goes, changes maps, or when a truck appears or is lost. A partner on another
     // map may have no truck here for as long as they stay there, which is no reason to search again and again.
+    /* ---- for the MCP tools: what the map knows, looked up again if nobody has been watching ---- */
+    DateTime searched = DateTime.MinValue;                // start of the last search that is done
+    bool off;                                             // no game, or no way into it
+
+    // Looks as if a page were open until "ready" (called with the lock held) says so; false when time is up.
+    bool Await(Func<DateTime, bool> ready)
+    {
+        DateTime start = DateTime.UtcNow;
+        lock (gate) if (start - searched > TimeSpan.FromSeconds(5)) search.Set();
+        while (DateTime.UtcNow - start < TimeSpan.FromSeconds(25))
+        {
+            Touch(true);
+            lock (gate)
+            {
+                if (off) throw new Exception(error);
+                if (ready(start)) return true;
+            }
+            Thread.Sleep(150);
+        }
+        return false;
+    }
+
+    public LiveState ProgressNow(out DateTime at)
+    {
+        bool fresh = Await(start => progress != null && start - progressAt < TimeSpan.FromSeconds(15));
+        lock (gate)
+        {
+            at = progressAt;
+            if (progress == null || !fresh && vehicles.Count == 0) throw new Exception(error ?? "The game is running, but its progress could not be read yet. Load a map and ask again.");
+            return progress;
+        }
+    }
+
+    // True when the player on this PC is in the garage.
+    public bool PositionsNow(List<Vehicle> v, List<Player> p)
+    {
+        Await(start => start - searched < TimeSpan.FromSeconds(6));
+        lock (gate)
+        {
+            if (vehicles.Count == 0) throw new Exception(error ?? "No map is loaded.");
+            v.AddRange(vehicles); p.AddRange(players);
+            return inGarage;
+        }
+    }
+
     static string Whereabouts(List<Player> p) { return string.Join(",", p.Select(x => x.Name + x.Level + (x.In == null ? "-" : "+")).OrderBy(x => x).ToArray()); }
+
+    // A quick search can miss somebody whose entry the game has just made anew elsewhere. As long as the truck
+    // is there they stay on the map; the next full search, a few seconds later, decides.
+    void KeepMissing(LiveReader r, List<Vehicle> v, List<Player> p)
+    {
+        List<Player> before;
+        lock (gate) before = players;
+        foreach (var old in before)
+            if (old.In != null && p.All(x => x.Name != old.Name && (x.In == null || x.In.Guid != old.Guid)) && r.Update(old.In))
+                p.Add(new Player { Name = old.Name, Level = old.Level, Type = old.Type, Host = old.Host, Guid = old.Guid, In = v.FirstOrDefault(x => x.Guid == old.Guid) ?? old.In });
+    }
 
     public int Searches;                                  // full ones so far, for the self-test
 
@@ -320,7 +385,9 @@ sealed class LiveFeed
     {
         bool stop = false;
         int lostNow = 1;
-        var search = new AutoResetEvent(true);
+        bool nobody = false;                              // a map with vehicles, but nobody in one yet
+        lock (gate) { off = false; error = "Connecting to the game..."; }
+        search.Set();
         // Searching has a thread of its own and never holds up the positions. Usually it reads only the
         // places where things were before; a full search is for the start, for changes, and now and then.
         var find = new Thread(() =>
@@ -335,9 +402,10 @@ sealed class LiveFeed
                 if (!lost && !looking && DateTime.UtcNow - asked > TimeSpan.FromMinutes(3)) continue;       // no page is open
                 try
                 {
+                    DateTime began = DateTime.UtcNow;
                     int before;
                     lock (gate) before = vehicles.Count;
-                    bool all = DateTime.UtcNow - full > TimeSpan.FromSeconds(!looking ? 300 : inGarage ? 15 : 90);          // coming back makes a new entry, anywhere
+                    bool all = DateTime.UtcNow - full > TimeSpan.FromSeconds(!looking ? nobody ? 60 : 300 : nobody || inGarage ? 15 : 90);          // getting into a truck makes a new entry, anywhere
                     var v = new List<Vehicle>();
                     var p = new List<Player>();
                     var found = r.Search(all, false);
@@ -350,6 +418,7 @@ sealed class LiveFeed
                         r.FindVehicles(found, v, p);
                         where = Whereabouts(p);
                     }
+                    if (!all && v.Count > 0) { KeepMissing(r, v, p); where = Whereabouts(p); }
                     string who = Tracker.Me();
                     var self = p.FirstOrDefault(x => x.Name == who);          // where the others go does not matter
                     string map = self != null ? self.Level : string.Join(",", p.Select(x => x.Level).Distinct().OrderBy(x => x).ToArray());
@@ -368,6 +437,7 @@ sealed class LiveFeed
                     var ways = r.Routes();
                     bool fresh = where != levels;
                     levels = where;
+                    nobody = v.Count > 0 && p.Count == 0;
                     lock (gate)
                     {
                         vehicles = v; players = p; routes = ways;
@@ -388,6 +458,7 @@ sealed class LiveFeed
                         if (good || deep || all && old == null && (s.FinishedFound || s.ActiveFound || s.TowersFound)) { lock (gate) { progress = s; progressAt = DateTime.UtcNow; version++; } }
                         read = DateTime.UtcNow;
                     }
+                    lock (gate) searched = began;
                 }
                 catch (Exception e) { lock (gate) error = e.Message; }
                 Thread.Sleep(1000);
@@ -447,7 +518,7 @@ sealed class MapServer
     Pictures pictures;
     Pictures Drawn { get { lock (places) return pictures ?? (pictures = new Pictures(MapFiles.Folder(tracker.Exe), Path.Combine(dataDir, "maps"))); } }
 
-    MapServer(Tracker tracker, string dataDir) { this.tracker = tracker; this.dataDir = dataDir; feed = new LiveFeed(tracker); }
+    MapServer(Tracker tracker, string dataDir) { this.tracker = tracker; this.dataDir = dataDir; feed = new LiveFeed(tracker); tracker.Feed = feed; }
 
     public static int Run(Tracker tracker, string dataDir, int port, bool open)
     {
@@ -484,6 +555,7 @@ sealed class MapServer
         Console.WriteLine("  " + title + " " + About.Version + Say(" - live map for SnowRunner", " - élő térkép a SnowRunnerhez"));
         Console.WriteLine();
         Console.WriteLine(Say("  The map is here:  ", "  A térkép itt van:  ") + url);
+        Console.WriteLine(Say("  For AI assistants (MCP):  ", "  AI-asszisztensnek (MCP):  ") + url + "mcp");
         Console.WriteLine(Say("  Start the game and load a map. The page finds it by itself.", "  Indítsd el a játékot, és tölts be egy pályát. A térkép magától megtalálja."));
         Console.WriteLine();
         Console.WriteLine(Say("  Keep this window open. Closing it stops the map.", "  Ezt az ablakot hagyd nyitva. Ha bezárod, a térkép leáll."));
@@ -557,6 +629,7 @@ sealed class MapServer
         string path = c.Request.Url.AbsolutePath, level = c.Request.QueryString["level"] ?? "";
         // Windows only checks the name in the request, and anyone on the network can write "localhost" there.
         if (!IPAddress.IsLoopback(c.Request.RemoteEndPoint.Address)) { Send(c, 403, "text/plain", new byte[0], false); return; }
+        if (path == "/mcp") { Mcp(c); return; }
         if (c.Request.HttpMethod != "GET") { Send(c, 405, "text/plain", new byte[0], false); return; }
         if (level != "" && !Regex.IsMatch(level, "^level_[a-z0-9_]{1,40}$")) { Send(c, 400, "text/plain", new byte[0], false); return; }
         if (path == "/")
@@ -637,6 +710,26 @@ sealed class MapServer
             { "tasks", data.Tasks.Values.Where(t => t.Map == map).Select(t => new Dictionary<string, object> {
                 { "id", t.Id }, { "title", t.Title }, { "kind", t.Kind }, { "money", t.Money }, { "xp", t.Xp }, { "steps", t.Steps.Select(x => x.Trim()).ToArray() },
                 { "giver", t.Giver != null && at.ContainsKey(t.Giver) ? t.Giver : null }, { "zones", t.Zones.Where(at.ContainsKey).Distinct().ToArray() } }).ToArray() } };
+    }
+
+    // MCP over HTTP ("Streamable HTTP"): every message is a POST, the answer is plain JSON. No sessions, no streams.
+    void Mcp(HttpListenerContext c)
+    {
+        // A web page somewhere must not be able to ask through the browser of whoever visits it.
+        string from = c.Request.Headers["Origin"];
+        if (from != null && from != c.Request.Url.GetLeftPart(UriPartial.Authority)) { Send(c, 403, "text/plain", new byte[0], false); return; }
+        if (c.Request.HttpMethod != "POST") { c.Response.Headers["Allow"] = "POST"; Send(c, 405, "text/plain", new byte[0], false); return; }
+        if ((c.Request.ContentType ?? "").IndexOf("application/json", StringComparison.OrdinalIgnoreCase) < 0) { Send(c, 415, "text/plain", new byte[0], false); return; }
+        var text = new MemoryStream();
+        var part = new byte[8192];
+        for (int n; (n = c.Request.InputStream.Read(part, 0, part.Length)) > 0; )
+        {
+            text.Write(part, 0, n);
+            if (text.Length > 1 << 20) { Send(c, 413, "text/plain", new byte[0], false); return; }
+        }
+        string reply = McpServer.Answer(tracker, Encoding.UTF8.GetString(text.ToArray()));
+        if (reply == null) Send(c, 202, "application/json", new byte[0], false);
+        else Send(c, reply.Contains("\"code\":-32700") ? 400 : 200, "application/json", Encoding.UTF8.GetBytes(reply), false);
     }
 
     object Progress(string level)

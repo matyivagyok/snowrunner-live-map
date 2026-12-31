@@ -5,6 +5,8 @@ using System.Text;
 
 static class FakeGame
 {
+    [DllImport("kernel32.dll")] static extern IntPtr VirtualAlloc(IntPtr at, UIntPtr size, uint type, uint protect);
+
     static IntPtr Text(string s)
     {
         byte[] b = Encoding.UTF8.GetBytes(s + "\0");
@@ -186,6 +188,29 @@ static class FakeGame
                     Driver(who[i], "test_scout", id, i == 1);
                 }
                 Car("test_truck", "{00000000-0000-0000-0000-000000000009}", 50, 50);
+            }
+            if (line == "twins")                                  // two players in two trucks of the same kind
+            {
+                for (int i = 1; i < 5; i++) Car("test_truck", "{00000000-0000-0000-0000-00000000000" + i + "}", 40 * i, 10);
+                anna = Driver("Anna", "test_truck", "{00000000-0000-0000-0000-000000000001}", false);
+                Driver("Bela", "test_truck", "{00000000-0000-0000-0000-000000000002}", true);
+            }
+            if (line == "move")                                   // the game makes Anna's entry anew, far away; nobody changes trucks
+            {
+                long entry = anna.ToInt64() & 0xFFFFFFFFFFFF;
+                IntPtr far = VirtualAlloc(IntPtr.Zero, (UIntPtr)(1u << 20), 0x3000, 4);
+                for (int i = 0; i < 512; i += 8) { Marshal.WriteInt64(far, 4096 + i, Marshal.ReadInt64((IntPtr)(entry + i))); Marshal.WriteInt64((IntPtr)(entry + i), 0); }
+                anna = (IntPtr)(far.ToInt64() + 4096);
+            }
+            if (line == "stale")                                  // an old entry of Bela is still there, from when he drove what is Anna's truck now
+                for (int i = 0; i < 3; i++) Driver("Bela", "test_truck", "{00000000-0000-0000-0000-000000000001}", true);
+            if (line == "parked")                                 // a map is loaded, but nobody is in a truck yet
+                for (int i = 1; i < 5; i++) Car("test_truck", "{00000000-0000-0000-0000-00000000000" + i + "}", 40 * i, 10);
+            if (line == "enter")                                  // now somebody is, far from everything seen before
+            {
+                long entry = Driver("Anna", "test_truck", "{00000000-0000-0000-0000-000000000002}", true).ToInt64() & 0xFFFFFFFFFFFF;
+                IntPtr far = VirtualAlloc(IntPtr.Zero, (UIntPtr)(1u << 20), 0x3000, 4);
+                for (int i = 0; i < 512; i += 8) { Marshal.WriteInt64(far, 4096 + i, Marshal.ReadInt64((IntPtr)(entry + i))); Marshal.WriteInt64((IntPtr)(entry + i), 0); }
             }
             if (line == "apart")                                  // one partner on another map, with nothing of theirs here
             {

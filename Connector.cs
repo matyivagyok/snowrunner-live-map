@@ -223,7 +223,7 @@ sealed class Vehicle
     public float X, Y, Z;                 // x grows to the east, z to the north, y is the height; metres
 }
 
-sealed class Player { public string Name, Level, Type, Guid; public bool Host; public Vehicle In; }
+sealed class Player { public string Name, Level, Type, Guid; public bool Host; public Vehicle In; public int Since; }     // Since: the search that saw this entry first
 
 sealed class CargoState { public string Type, Map; public int Done, Needed; public List<string> Zones = new List<string>(); }
 
@@ -393,9 +393,15 @@ sealed class LiveReader
 
     static float Float(uint v) { return BitConverter.ToSingle(BitConverter.GetBytes(v), 0); }
 
+    readonly Dictionary<string, int> entries = new Dictionary<string, int>();       // place and truck of a player's entry -> search that saw it first
+    readonly Dictionary<string, string> chosen = new Dictionary<string, string>();  // player -> truck, last time
+    int searches;
+
     public void FindVehicles(List<Hit> found, List<Vehicle> vehicles, List<Player> players)
     {
         var all = new List<Vehicle>();
+        searches++;
+        if (entries.Count > 1000) entries.Clear();
         foreach (var h in found)
         {
             if (h.Kind == 'M') continue;
@@ -413,7 +419,12 @@ sealed class LiveReader
             else
             {
                 var p = new Player { Name = ReadString(o[6]), Level = ReadString(o[7]), Type = ReadString(o[11]), Host = (o[14] & 0xFF) == 1, Guid = ReadString(o[16]) };
-                if (IsGuid(p.Guid) && p.Level != null && p.Level.StartsWith("level_") && (ReadString(o[12]) ?? "").StartsWith("hash:")) { players.Add(p); Remember(h.Addr); }
+                if (IsGuid(p.Guid) && p.Level != null && p.Level.StartsWith("level_") && (ReadString(o[12]) ?? "").StartsWith("hash:"))
+                {
+                    string entry = h.Addr + p.Guid;
+                    if (!entries.TryGetValue(entry, out p.Since)) entries[entry] = p.Since = searches;
+                    players.Add(p); Remember(h.Addr);
+                }
             }
         }
         // Alone, the game gives the vehicles no ids and makes no player entries.
@@ -426,7 +437,22 @@ sealed class LiveReader
         foreach (var v in vehicles) Remember(v.Addr);
         if (alone) AddDriver(vehicles, players);
         foreach (var p in players) p.In = vehicles.FirstOrDefault(v => v.Guid == p.Guid);
-        var known = players.GroupBy(p => p.Name).Select(g => g.OrderByDescending(p => p.In != null).First()).ToList();   // old copies linger
+        // Old entries linger after somebody changed trucks, and may name a truck that another player drives by now.
+        // Nobody shares a truck, so whoever is sure comes first, and the others get what is left. Sure is a name with
+        // one truck only, and above all the player on this PC in the truck that the game uses the most.
+        // Of several entries the one that appeared last counts, and if they are of the same age, the earlier choice.
+        string me = Tracker.Me();
+        var taken = new HashSet<string>();
+        var known = new List<Player>();
+        foreach (var g in players.GroupBy(p => p.Name).OrderBy(g => g.Key == me && g.Any(p => p.In != null && p.In.Uses >= 25) ? 0 : 1)
+                                 .ThenBy(g => g.Select(p => p.Guid).Distinct().Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var p = g.OrderByDescending(x => x.In != null && !taken.Contains(x.Guid)).ThenByDescending(x => g.Key == me && x.In != null && x.In.Uses >= 25)
+                     .ThenByDescending(x => x.Since).ThenByDescending(x => chosen.ContainsKey(g.Key) && chosen[g.Key] == x.Guid).First();
+            if (p.In != null && !taken.Add(p.Guid)) p.In = null;
+            if (p.In != null) chosen[g.Key] = p.Guid;
+            known.Add(p);
+        }
         players.Clear();
         players.AddRange(known);
     }
@@ -600,8 +626,13 @@ sealed class Tracker
 
     public Tracker(int threads, int? pid, string savesDir, string dataDir) { this.threads = threads; this.pid = pid; this.savesDir = savesDir; this.dataDir = dataDir; }
 
-    LiveState Read()
+    // Set while the map runs: it watches the game anyway, so questions are answered from what it knows.
+    public LiveFeed Feed;
+
+    LiveState Read(out DateTime at)
     {
+        if (Feed != null) return Feed.ProgressNow(out at);
+        at = DateTime.UtcNow;
         return WithGame(r =>
         {
             var live = r.Read(r.Search(true, true), savesDir);
@@ -661,34 +692,55 @@ sealed class Tracker
 
     public string Where()
     {
+        var vehicles = new List<Vehicle>();
+        var players = new List<Player>();
+        if (Feed != null)
+        {
+            bool garage = Feed.PositionsNow(vehicles, players);
+            return Where(vehicles, players, garage, null);       // the map keeps the positions up to date by itself
+        }
         return WithGame(r =>
         {
-            var vehicles = new List<Vehicle>();
-            var players = new List<Player>();
             Find(r, vehicles, players);
-            var before = players.Where(p => p.In != null).ToDictionary(p => p, p => new Vehicle { X = p.In.X, Z = p.In.Z });
-            var clock = Stopwatch.StartNew();
-            Thread.Sleep(1000);
-            foreach (var p in before.Keys) r.Update(p.In);
-            double seconds = clock.Elapsed.TotalSeconds;
-            string me = Me();
-            var o = new StringBuilder();
-            o.AppendLine("Positions in metres, x to the east, z to the north, middle of the map = 0, 0.");
-            foreach (var p in players.OrderByDescending(p => p.Name == me).ThenBy(p => p.Name, StringComparer.Ordinal))
-            {
-                o.Append((p.Name == me ? "You (" + p.Name + ")" : "Player " + p.Name) + (p.Host ? ", host" : "") + ", " + data.Map(p.Level) + ", " + data.Vehicle(p.Type) + ": ");
-                if (p.In == null) { o.AppendLine("position not found (another map, or in the garage)"); continue; }
-                double speed = Distance(before[p], p.In) / seconds * 3.6;
-                o.AppendLine(At(p.In) + ", height " + Math.Round(p.In.Y) + (speed < 1 ? ", standing" : ", " + Math.Round(speed) + " km/h towards " + Direction(before[p], p.In)));
-            }
-            if (players.Count == 0) o.AppendLine("No player entry found.");
-            var from = players.Where(p => p.In != null).OrderByDescending(p => p.Name == me).ThenBy(p => p.Name, StringComparer.Ordinal).Select(p => p.In).FirstOrDefault();
-            var rest = vehicles.Where(v => players.All(p => p.In != v));
-            o.AppendLine("Parked vehicles, trailers and big cargo on the map: " + rest.Count() + (from == null ? "" : ", nearest first"));
-            foreach (var v in from == null ? rest : rest.OrderBy(v => Distance(from, v)))
-                o.AppendLine("  " + data.Vehicle(v.Type) + " [" + v.Type + "]: " + At(v) + (from == null ? "" : ", " + Math.Round(Distance(from, v)) + " m " + Direction(from, v)));
-            return o.ToString();
+            return Where(vehicles, players, false, r);
         });
+    }
+
+    string Where(List<Vehicle> vehicles, List<Player> players, bool garage, LiveReader r)
+    {
+        var before = new Dictionary<string, Vehicle>();      // by name and truck: the map may have found everybody anew by then
+        foreach (var p in players) if (p.In != null) before[p.Name + p.Guid] = new Vehicle { X = p.In.X, Z = p.In.Z };
+        var clock = Stopwatch.StartNew();
+        Thread.Sleep(1000);
+        if (r != null) foreach (var p in players) { if (p.In != null) r.Update(p.In); }
+        else { vehicles.Clear(); players.Clear(); garage = Feed.PositionsNow(vehicles, players); }
+        double seconds = clock.Elapsed.TotalSeconds;
+        string me = Me();
+        var o = new StringBuilder();
+        o.AppendLine("Positions in metres, x to the east, z to the north, middle of the map = 0, 0.");
+        foreach (var p in players.OrderByDescending(p => p.Name == me).ThenBy(p => p.Name, StringComparer.Ordinal))
+        {
+            o.Append((p.Name == me ? "You (" + p.Name + ")" : "Player " + p.Name) + (p.Host ? ", host" : "") + ", " + data.Map(p.Level) + ", " + data.Vehicle(p.Type) + ": ");
+            if (p.In == null) { o.AppendLine("position not found (another map, or in the garage)"); continue; }
+            Vehicle was;
+            if (!before.TryGetValue(p.Name + p.Guid, out was)) was = p.In;
+            double speed = Distance(was, p.In) / seconds * 3.6;
+            o.AppendLine(At(p.In) + ", height " + Math.Round(p.In.Y) + (speed < 1 ? ", standing" : ", " + Math.Round(speed) + " km/h towards " + Direction(was, p.In)));
+        }
+        if (garage) o.AppendLine("You (" + me + "): in the garage");
+        else if (players.Count == 0) o.AppendLine("No player entry found: nobody is in a truck yet, or you are in the garage.");
+        var from = players.Where(p => p.In != null).OrderByDescending(p => p.Name == me).ThenBy(p => p.Name, StringComparer.Ordinal).Select(p => p.In).FirstOrDefault();
+        var rest = vehicles.Where(v => players.All(p => p.In != v));
+        o.AppendLine("Parked vehicles, trailers and big cargo on the map: " + rest.Count() + (from == null ? "" : ", nearest first"));
+        foreach (var v in from == null ? rest : rest.OrderBy(v => Distance(from, v)))
+            o.AppendLine("  " + data.Vehicle(v.Type) + " [" + v.Type + "]: " + At(v) + (from == null ? "" : ", " + Math.Round(Distance(from, v)) + " m " + Direction(from, v)));
+        return o.ToString();
+    }
+
+    static string Age(DateTime at)
+    {
+        double s = (DateTime.UtcNow - at).TotalSeconds;
+        return s < 40 ? "" : "Note: the last complete reading was " + (s < 120 ? Math.Round(s) + " seconds" : Math.Round(s / 60) + " minutes") + " ago.\r\n";
     }
 
     public void Follow(int duration, TextWriter output)
@@ -776,9 +828,11 @@ sealed class Tracker
 
     public string Progress(string place)
     {
-        var s = Read();
+        DateTime at;
+        var s = Read(out at);
         var o = new StringBuilder();
-        o.AppendLine("SnowRunner, live from memory at " + DateTime.Now.ToString("HH:mm:ss") + (string.IsNullOrEmpty(place) ? "" : ", only: " + place));
+        o.AppendLine("SnowRunner, live from memory at " + at.ToLocalTime().ToString("HH:mm:ss") + (string.IsNullOrEmpty(place) ? "" : ", only: " + place));
+        o.Append(Age(at));
         if (!s.FinishedFound) o.AppendLine("Finished tasks: none found.");
         AddNews(o, s);
         o.AppendLine();
@@ -815,7 +869,8 @@ sealed class Tracker
 
     public string TaskList(string status, string place, string words, int limit)
     {
-        var s = Read();
+        DateTime at;
+        var s = Read(out at);
         string want = (status ?? "").Trim().ToLowerInvariant();
         if (want != "" && !new[] { "available", "active", "finished", "locked" }.Contains(want)) throw new Exception("status must be available, active, finished or locked.");
         string[] w = (words ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
@@ -836,12 +891,14 @@ sealed class Tracker
             else if (x.S != "finished") foreach (string p in t.Steps) o.AppendLine("  " + p);
             if (x.S == "locked") o.AppendLine("  first: " + string.Join("; ", t.Blockers.Where(b => !s.Finished.Contains(b)).Select(Name).ToArray()));
         }
+        o.Append(Age(at));
         foreach (string n in s.Notes) o.AppendLine("Note: " + n);
         return o.ToString();
     }
 }
 
-// Model Context Protocol over stdin/stdout: one JSON-RPC message per line.
+// Model Context Protocol. Two ways to it: over stdin/stdout, one JSON-RPC message per line ("mcp" on the
+// command line), and over HTTP at /mcp of the running map, one message per POST.
 static class McpServer
 {
     const string Tools = @"[
@@ -863,7 +920,6 @@ static class McpServer
 
     public static int Run(Tracker tracker)
     {
-        var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         var utf8 = new UTF8Encoding(false);
         var input = new StreamReader(Console.OpenStandardInput(), utf8);
         var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true, NewLine = "\n" };
@@ -871,39 +927,49 @@ static class McpServer
         for (string line; (line = input.ReadLine()) != null; )
         {
             if (line.Trim() == "") continue;
-            object id = null;
-            var reply = new Dictionary<string, object> { { "jsonrpc", "2.0" } };
-            try
-            {
-                var m = json.DeserializeObject(line) as Dictionary<string, object>;
-                if (m == null) throw new ArgumentException("not a request");
-                if (!m.TryGetValue("id", out id)) continue;     // notification
-                reply["id"] = id;
-                object p;
-                m.TryGetValue("params", out p);
-                var args = p as Dictionary<string, object>;
-                switch (Arg(m, "method"))
-                {
-                    case "initialize":
-                        reply["result"] = new Dictionary<string, object> {
-                            { "protocolVersion", Arg(args, "protocolVersion") ?? "2025-06-18" },
-                            { "capabilities", new Dictionary<string, object> { { "tools", new Dictionary<string, object>() } } },
-                            { "serverInfo", new Dictionary<string, object> { { "name", "snowrunner" }, { "version", About.Version } } } };
-                        break;
-                    case "ping": reply["result"] = new Dictionary<string, object>(); break;
-                    case "tools/list": reply["result"] = new Dictionary<string, object> { { "tools", json.DeserializeObject(Tools) } }; break;
-                    case "tools/call": reply["result"] = Call(tracker, args); break;
-                    default: reply["error"] = new Dictionary<string, object> { { "code", -32601 }, { "message", "unknown method" } }; break;
-                }
-            }
-            catch (ArgumentException e)
-            {
-                reply["id"] = id;
-                reply["error"] = new Dictionary<string, object> { { "code", -32700 }, { "message", e.Message } };
-            }
-            output.WriteLine(json.Serialize(reply));
+            string reply = Answer(tracker, line);
+            if (reply != null) output.WriteLine(reply);
         }
         return 0;
+    }
+
+    static readonly object oneAtATime = new object();
+
+    // null when the message wants no answer
+    public static string Answer(Tracker tracker, string message)
+    {
+        var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        object id = null;
+        var reply = new Dictionary<string, object> { { "jsonrpc", "2.0" } };
+        try
+        {
+            var m = json.DeserializeObject(message) as Dictionary<string, object>;
+            if (m == null) throw new ArgumentException("not a request");
+            if (!m.TryGetValue("id", out id) || m.ContainsKey("result") || m.ContainsKey("error")) return null;     // notification, or an answer to nothing
+            reply["id"] = id;
+            object p;
+            m.TryGetValue("params", out p);
+            var args = p as Dictionary<string, object>;
+            switch (Arg(m, "method"))
+            {
+                case "initialize":
+                    reply["result"] = new Dictionary<string, object> {
+                        { "protocolVersion", Arg(args, "protocolVersion") ?? "2025-06-18" },
+                        { "capabilities", new Dictionary<string, object> { { "tools", new Dictionary<string, object>() } } },
+                        { "serverInfo", new Dictionary<string, object> { { "name", "snowrunner" }, { "version", About.Version } } } };
+                    break;
+                case "ping": reply["result"] = new Dictionary<string, object>(); break;
+                case "tools/list": reply["result"] = new Dictionary<string, object> { { "tools", json.DeserializeObject(Tools) } }; break;
+                case "tools/call": lock (oneAtATime) reply["result"] = Call(tracker, args); break;
+                default: reply["error"] = new Dictionary<string, object> { { "code", -32601 }, { "message", "unknown method" } }; break;
+            }
+        }
+        catch (ArgumentException e)
+        {
+            reply["id"] = id;
+            reply["error"] = new Dictionary<string, object> { { "code", -32700 }, { "message", e.Message } };
+        }
+        return json.Serialize(reply);
     }
 
     static Dictionary<string, object> Call(Tracker tracker, Dictionary<string, object> args)

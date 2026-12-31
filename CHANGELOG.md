@@ -2,6 +2,14 @@
 
 Versions follow [semantic versioning](https://semver.org): fixes raise the last number, new features the middle one.
 
+## 1.4.0 - 2026-12-31
+
+- An AI assistant can connect to the running map: MCP over HTTP at `http://localhost:8765/mcp`, on this computer only. It answers from what the map already knows. `Probe mcp` works as before
+- A player is no longer shown in somebody else's truck because of an old entry in the game's memory
+- Nobody vanishes for a while when the game moves their entry; if the map cannot see you, only the others, it says so
+- Getting into a truck is noticed within about 20 seconds; before, it could take a minute and a half, or five with the page in the background
+- Before any map is known the list says "Choose a map" instead of naming the first one
+
 ## 1.3.0 - 2026-12-30
 
 - The program has a name: LiveRunner

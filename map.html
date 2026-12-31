@@ -150,6 +150,7 @@ const LANGS = {
     zoomOut: 'Zoom out',
     zoomIn: 'Zoom in',
     level: 'Map',
+    chooseMap: 'Choose a map',
     wayHint: 'How much of the way driven is shown',
     ways: { short: 'Trail: 2 km', all: 'Trail: all', off: 'Trail: off' },
     connecting: 'Connecting to the game…',
@@ -203,7 +204,8 @@ const LANGS = {
     noPicture: 'There is no picture for this map, but the places are shown.',
     stopped: 'The map program has stopped. Start it again and this page carries on by itself.',
     notes: { notRunning: 'SnowRunner is not running. Start it and load a map.', noLevel: 'The game is running, but no map is loaded. Load one and it appears by itself.',
-      noPlayer: 'A map is loaded, but I cannot see which truck you are in. Get into one, or choose a map above.', refused: 'Windows does not allow reading the game. If the game runs as administrator, start the map the same way.' },
+      noPlayer: 'A map is loaded, but nobody is in a truck yet, or you are in the garage. Once you drive, you appear within about 20 seconds. Until then you can choose a map above.', notYou: 'I cannot see you right now, only the others. If it stays like this, start the map with --name "your name in the game".',
+      refused: 'Windows does not allow reading the game. If the game runs as administrator, start the map the same way.' },
     parts: [ ['Active suspension', 'Raise or lower the truck while driving. Up, it does not get stuck so easily in deep mud, snow and rocks; down, it is steadier on roads.'],
       ['Highest suspension', 'The most ground clearance for this truck: it gets stuck less, but its centre of gravity is higher.'],
       ['Raised suspension', 'More ground clearance: it gets stuck less in deep mud, snow and rocks, and bigger tyres may fit.'],
@@ -222,6 +224,7 @@ const LANGS = {
     zoomOut: 'Kicsinyítés',
     zoomIn: 'Nagyítás',
     level: 'Pálya',
+    chooseMap: 'Válassz pályát',
     wayHint: 'Mennyi látsszon a megtett útból',
     ways: { short: 'Megtett út: 2 km', all: 'Megtett út: teljes', off: 'Megtett út: ki' },
     connecting: 'Csatlakozás a játékhoz…',
@@ -275,7 +278,8 @@ const LANGS = {
     noPicture: 'Ehhez a pályához nem találtam térképképet, de a helyszínek így is látszanak.',
     stopped: 'A térképprogram leállt. Indítsd el újra, és ez az oldal magától folytatja.',
     notes: { notRunning: 'A SnowRunner nem fut. Indítsd el, és tölts be egy pályát.', noLevel: 'A játék fut, de nincs betöltött pálya. Tölts be egyet, és magától megjelenik.',
-      noPlayer: 'A pálya be van töltve, de nem látom, melyik kocsiban ülsz. Ülj be egybe, vagy válassz pályát fent.', refused: 'A Windows nem engedi olvasni a játékot. Ha a játék rendszergazdaként fut, indítsd így a térképet is.' },
+      noPlayer: 'A pálya be van töltve, de még senki nem ül kocsiban, vagy a garázsban vagy. Ha elindulsz, kb. 20 másodpercen belül megjelensz. Addig fent választhatsz pályát.', notYou: 'Téged most nem látlak, csak a többieket. Ha így marad, indítsd a térképet így: --name "a neved a játékban".',
+      refused: 'A Windows nem engedi olvasni a játékot. Ha a játék rendszergazdaként fut, indítsd így a térképet is.' },
     parts: [ ['Állítható felfüggesztés', 'Menet közben emelheted a kocsit. Mély sárban, hóban és sziklán nem akad fenn, úton pedig leengedve stabilabb.'],
       ['Legmagasabb felfüggesztés', 'A legnagyobb hasmagasság ehhez a kocsihoz: ritkábban akadsz fenn, de magasabbra kerül a súlypontja.'],
       ['Emelt felfüggesztés', 'Nagyobb hasmagasság: mély sárban, hóban és sziklán ritkábban akadsz fenn, és nagyobb kerék is férhet alá.'],
@@ -655,13 +659,13 @@ async function askLive() {
     toGarage(); track(performance.now());
     const m = mine() || me();
     if (!picked && m && m.level !== level) setLevel(m.level);
-    note(live.error);
+    note(live.error || (live.players.length && !mine() ? 'Not you' : null));
     if (live.version !== (progress && progress.version)) askProgress();
   } catch (e) { if (++failed > 3) note(T.stopped); }
   setTimeout(askLive, document.hidden ? 1500 : 250);
 }
 // The program's messages, told in the language of the page
-const NOTES = [[/not running/, T.notes.notRunning], [/no map is loaded|No vehicles/, T.notes.noLevel], [/Connecting/, T.connecting], [/No player entry/, T.notes.noPlayer], [/refused read access/, T.notes.refused]];
+const NOTES = [[/not running/, T.notes.notRunning], [/no map is loaded|No vehicles/, T.notes.noLevel], [/Connecting/, T.connecting], [/No player entry/, T.notes.noPlayer], [/^Not you/, T.notes.notYou], [/refused read access/, T.notes.refused]];
 function note(text) { const n = $('note'); n.hidden = !text; if (text) { const h = NOTES.find(x => x[0].test(text)); n.textContent = h ? h[1] : text; } }
 let asking = false;
 async function askProgress() {
@@ -697,7 +701,7 @@ async function levels() {
       if (Array.isArray(l)) {
         const groups = new Map();
         for (const x of l) { if (!groups.has(x.region)) groups.set(x.region, el('optgroup', { label: x.region })); groups.get(x.region).append(el('option', { value: x.level, textContent: x.name })); }
-        $('level').replaceChildren(...groups.values()); if (level) $('level').value = level; return;
+        $('level').replaceChildren(el('option', { value: '', textContent: T.chooseMap, disabled: true, hidden: true }), ...groups.values()); $('level').value = level || ''; return;
       }
     } catch (e) { }
     await new Promise(r => setTimeout(r, 1000));
